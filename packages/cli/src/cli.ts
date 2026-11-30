@@ -3444,6 +3444,16 @@ export async function main(): Promise<void> {
         mayResolve: hasFlag(args, "may-resolve"),
       });
       writeFileSync(file, nextText);
+      // Notify the editor so the comment appears without a manual reload. The control
+      // log is the only channel the desktop app watches — without this event the file
+      // changes but the editor never learns about it until the next `inplan wait`.
+      const p = docPaths(file);
+      mkdirSync(p.controlDir, { recursive: true });
+      await new FsControlChannel(p).append({
+        actor: "agent",
+        type: LogEventType.CommentCreated,
+        payload: { id: comment.id },
+      });
       output({ status: "commented", id: comment.id, date: comment.date, author: comment.author });
     } catch (err) {
       if (err instanceof AddCommentError) {

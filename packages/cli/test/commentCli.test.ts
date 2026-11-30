@@ -12,7 +12,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse } from "@inplan/core";
-import { docPaths, writeStatus } from "@inplan/core/node";
+import { docPaths, readLog, writeStatus } from "@inplan/core/node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
@@ -52,6 +52,16 @@ describe("inplan comment", () => {
     const reply = doc.comments.find((c) => c.id === result.id);
     expect(reply?.parentId).toBe("cmt-abc123");
     expect(reply?.text).toBe("Confirmed.");
+  });
+
+  it("logs comment_created to the control log so the editor re-reads the file", () => {
+    const r = run("comment", file, "--parent-id", "cmt-abc123", "--text", "Confirmed.");
+    expect(r.code).toBe(0);
+    const result = JSON.parse(r.out);
+    const entries = readLog(docPaths(file).logPath);
+    const ev = entries.find((e) => e.type === "comment_created" && e.actor === "agent");
+    expect(ev).toBeDefined();
+    expect((ev!.payload as { id: string }).id).toBe(result.id);
   });
 
   it("appends a document-level comment with --doc", () => {

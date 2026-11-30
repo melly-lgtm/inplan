@@ -167,6 +167,14 @@ describe("Session.dispatchLog", () => {
     expect(h.onExternalChange).not.toHaveBeenCalled();
   });
 
+  it("an agent comment_created event re-reads the working file", () => {
+    // `inplan comment` rewrites the .plan.md and logs comment_created — the editor must
+    // treat it as a file change and re-read, otherwise agent comments stay invisible.
+    const h = handlers();
+    session.dispatchLog([entry("agent", LogEventType.CommentCreated, { id: "cmt-abc123" })], h);
+    expect(h.onExternalChange).toHaveBeenCalledWith("# Plan\n\nACCEPTED body.\n", { viaPlugin: false });
+  });
+
   it("never adopts the human's own (user) edits as external changes", () => {
     const h = handlers();
     session.dispatchLog([entry("user", LogEventType.DocumentEdited), entry("user", LogEventType.TurnEnded)], h);

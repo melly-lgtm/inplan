@@ -311,9 +311,18 @@ export class Session {
     // The LAST agent edit decides, not the first: the control channel coalesces a burst of appends
     // into one batch, the carrier is chosen per edit, and only the newest one describes where the
     // document is now. The cursor has already advanced — nothing replays these entries.
+    // `inplan comment` rewrites the file and logs comment_created but NOT document_edited
+    // (the gate didn't run — the CLI stamped the comment directly). Without this the editor
+    // never learns the file changed and the comment stays invisible until a manual reload.
+    const isAgentFileChange = (e: LogEntry): boolean =>
+      e.actor === "agent" &&
+      (e.type === LogEventType.DocumentEdited ||
+        e.type === LogEventType.CommentCreated ||
+        e.type === LogEventType.CommentModified ||
+        e.type === LogEventType.CommentDeleted);
     let applied: LogEntry | undefined;
     for (let i = entries.length - 1; i >= 0 && !applied; i--) {
-      if (entries[i]!.actor === "agent" && entries[i]!.type === LogEventType.DocumentEdited) applied = entries[i];
+      if (isAgentFileChange(entries[i]!)) applied = entries[i];
     }
     if (applied && existsSync(this.paths.file)) {
       const via = (applied.payload as { via?: unknown } | undefined)?.via;
