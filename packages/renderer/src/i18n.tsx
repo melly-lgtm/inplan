@@ -237,6 +237,7 @@ export const EN: Catalog = {
   "banner.reloadNow": "Reload now",
   "banner.cancel": "Cancel",
   "banner.updated": "✅ Updated to",
+  "banner.restartFailed": "Could not reopen inplan. This window is still open; try Restart again.",
   "banner.restartToApply": "— restart inplan to apply.",
   "banner.restart": "Restart",
   "banner.newVersion": "⬆️ A new version is available",

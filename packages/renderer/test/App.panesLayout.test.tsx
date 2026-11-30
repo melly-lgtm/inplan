@@ -67,6 +67,23 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
     expect(document.body.textContent).toContain("Body text here.");
   });
 
+  it("opens an overlay for a preview comment and dismisses it only outside the rail", async () => {
+    mount('# Plan\n\n[Body text here.](#cmt-abc123)\n\n<!--inplan v1\n[{"id":"cmt-abc123","author":"Agent","date":"2026-01-01T00:00:00Z","resolved":false,"text":"Review this sentence."}]\n-->\n');
+    const { App } = await import("../src/App");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Plan" });
+    fireEvent.click(paneBtn(1));
+    expect(screen.queryByText("Review this sentence.")).toBeNull();
+    fireEvent.click(document.querySelector('.ap-rendered [data-cmt="cmt-abc123"]')!);
+    const comment = await screen.findByText("Review this sentence.");
+    expect(comment.closest(".ap-rail--overlay")).toBeTruthy();
+    fireEvent.click(comment);
+    expect(screen.queryByText("Review this sentence.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("heading", { name: "Plan" }));
+    expect(screen.queryByText("Review this sentence.")).toBeNull();
+    expect(document.querySelector(".ap-rail")).toBeNull();
+  });
+
   it("3-pane shows both source and comments at once (tabs disappear)", async () => {
     const { App } = await import("../src/App");
     render(<App />);

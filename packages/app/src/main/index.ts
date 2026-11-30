@@ -4,7 +4,7 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electro
 import { APP_ICON_DATA_URL } from "./appIcon";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -490,7 +490,14 @@ function createWindow(): void {
     if (!w.isDestroyed()) w.show();
   };
   const revealFallback = setTimeout(reveal, 5_000);
-  w.once("ready-to-show", reveal);
+  w.once("ready-to-show", () => {
+    reveal();
+    const readyPath = process.env.INPLAN_RESTART_READY;
+    if (readyPath && w === win && !w.isDestroyed()) {
+      delete process.env.INPLAN_RESTART_READY;
+      try { writeFileSync(readyPath, "ready"); } catch { /* the original window timed out */ }
+    }
+  });
   w.webContents.once("did-fail-load", reveal);
   w.webContents.once("render-process-gone", reveal);
   // The renderer's <title> would otherwise overwrite our window title — keep ours.
@@ -718,30 +725,41 @@ function registerIpc(): void {
       return { ok: false };
     }
   });
-  // Relaunch into the freshly-installed version, bypassing the quit dialog — the renderer persists
-  // any unsaved edits before calling this. The new editor is started by the CLI on disk
-  // (`launch-editor`), on the document open NOW (a followed link changes it), and only once it has
-  // started does this one exit. app.relaunch() re-ran the Electron binary this process came from —
-  // the one the update had just replaced — and on failure exited anyway, leaving no editor at all.
-  // It remains the fallback when the CLI can't launch one.
+  // npm may have replaced the Electron executable this process started from. Use
+  // the system Node that runs the npm CLI, and keep this window until its replacement appears.
+  let restarting = false;
   ipcMain.handle("app:restart", async () => {
     const file = session?.paths.file;
-    if (file) {
-      const r = await runCli(["launch-editor", file], undefined, 20_000);
-      let launched = false;
-      try {
-        launched = (JSON.parse(r.stdout.trim() || "{}") as { status?: string }).status === "launched";
-      } catch {
-        /* unparseable — treat as not launched */
+    const cli = process.env.INPLAN_CLI;
+    if (!file || !cli || restarting) return { ok: false };
+    restarting = true;
+    let dir: string | undefined;
+    try {
+      dir = mkdtempSync(join(tmpdir(), "inplan-restart-"));
+      const readyPath = join(dir, "ready");
+      const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = process.env;
+      const launched = await new Promise<boolean>((done) => {
+        execFile("node", [cli, "launch-editor", file], { env: { ...env, INPLAN_RESTART_READY: readyPath }, timeout: 20_000 }, (err, stdout) => {
+          try { done(!err && JSON.parse(stdout.trim()).status === "launched"); }
+          catch { done(false); }
+        });
+      });
+      if (!launched) return { ok: false };
+      const deadline = Date.now() + 15_000;
+      while (!existsSync(readyPath)) {
+        if (Date.now() >= deadline) return { ok: false };
+        await new Promise((done) => setTimeout(done, 100));
       }
-      if (launched) {
-        app.exit(0);
-        return;
+    } catch {
+      return { ok: false };
+    } finally {
+      restarting = false;
+      if (dir) {
+        try { rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
       }
-      process.stderr.write(`[inplan] restart: launch-editor failed (${r.code}): ${r.stderr.trim() || r.stdout.trim()}\n`);
     }
-    app.relaunch();
     app.exit(0);
+    return { ok: true };
   });
 
   // First-run onboarding flag, persisted at the user level (~/.inplan/state.json) so the

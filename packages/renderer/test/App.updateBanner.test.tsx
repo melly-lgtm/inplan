@@ -30,7 +30,9 @@ describe("desktop update banner", () => {
     const applyUpdate = vi.fn(async () => ({ ok: true }));
     const api = session.api as unknown as Record<string, unknown>;
     api.onUpdateAvailable = (cb: (i: { current: string; latest: string }) => void) => cb({ current: "0.1.0", latest: "0.2.0" });
+    const restartApp = vi.fn(async () => ({ ok: false }));
     api.applyUpdate = applyUpdate;
+    api.restartApp = restartApp;
     (window as unknown as { api: unknown }).api = api;
 
     const { App } = await import("../src/App");
@@ -43,7 +45,11 @@ describe("desktop update banner", () => {
       btn.click();
     });
     expect(applyUpdate).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(screen.getByRole("button", { name: /restart/i })).toBeTruthy());
+    const restart = await screen.findByRole("button", { name: /restart/i });
+    await act(async () => restart.click());
+    expect(restartApp).toHaveBeenCalledOnce();
+    expect(screen.getByRole("alert").textContent).toContain("Could not reopen inplan");
+    expect((restart as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("shows no banner when the host has no update channel (web / tests)", async () => {

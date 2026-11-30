@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest";
-import { MemoryControlChannel, MemoryDocumentStore, LogEventType } from "@inplan/core";
+import { MemoryControlChannel, MemoryDocumentStore, LogEventType, serialize } from "@inplan/core";
 import { applyGatedEdit, shouldQuarantine } from "../src/applyEdit";
 import { trackGateDegradations } from "../src/liveSync";
 import type { AgentEditEvaluation } from "../src/gate";
@@ -317,6 +317,12 @@ describe("a landing edit and someone else's parked revision", () => {
 });
 
 describe("shouldQuarantine — park for the human, or land", () => {
+  it("ignores new span anchors but still reviews changes to the anchored text", () => {
+    const base = "# Plan\n\nKeep this sentence.\n";
+    const anchored = serialize({ body: "# Plan\n\n[Keep this sentence.](#cmt-123abc)\n", comments: [{ id: "cmt-123abc", author: "Agent", date: "2026-01-01T00:00:00Z", text: "Question?", resolved: false }] });
+    expect(shouldQuarantine("review", base, anchored)).toBe(false);
+    expect(shouldQuarantine("review", base, anchored.replace("Keep this sentence.", "Change this sentence."))).toBe(true);
+  });
   const withComments = (body: string): string => `${body}\n\n<!--inplan\n[{"id":"cmt-aaa111","author":"a","date":"2026-01-01T00:00:00Z","resolved":false,"text":"q"}]\n-->\n`;
 
   it("lands the first content of a brand-new doc: an empty base has no human text to protect", () => {

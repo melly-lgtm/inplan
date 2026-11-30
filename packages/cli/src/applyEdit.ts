@@ -4,7 +4,7 @@
 // edit lands in the file model or a runtime plugin's document. Split out of cli.ts so it's
 // unit-testable without running the CLI's top-level main().
 
-import { type ControlChannel, type DocumentStore, LogEventType, hashBody, parse } from "@inplan/core/node";
+import { type ControlChannel, type DocumentStore, LogEventType, hashBody, parse, stripAnchors } from "@inplan/core/node";
 import type { AgentEditEvaluation } from "./gate";
 import type { PluginGate } from "./pluginGate";
 import { utf8Bytes } from "./remoteDocState";
@@ -150,7 +150,16 @@ export async function applyGatedEdit(
 export function shouldQuarantine(acceptance: "auto" | "review", canonicalText: string, current: string): boolean {
   if (acceptance !== "review") return false;
   if (emptyDocument(canonicalText)) return false; // the document's first content — nothing to protect
-  return body(canonicalText) !== body(current);
+  return reviewBody(canonicalText) !== reviewBody(current);
+}
+
+// Span comments wrap existing text in an internal link; that markup isn't a prose edit.
+function reviewBody(text: string): string {
+  try {
+    return stripAnchors(parse(text).body);
+  } catch {
+    return text;
+  }
 }
 
 /** Is there no document here at all — empty body AND no comments? Unparseable ⇒ false: a base we

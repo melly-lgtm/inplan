@@ -325,6 +325,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   // Counts source-pane edits during the first-run tour (gates its "edit the source" step). Only
   // bumped while `props.onboarding` is set, so normal editing pays nothing for it.
   const [onboardSourceEdits, setOnboardSourceEdits] = useState(0);
+  const [commentOverlay, setCommentOverlay] = useState(false);
   const [rightTab, setRightTab] = useState<"comments" | "source">(() => (readLayout().rightTab === "source" ? "source" : "comments"));
   const [srcW, setSrcW] = useState(() => { const w = readLayout().srcW; return typeof w === "number" ? Math.min(900, Math.max(220, w)) : 380; }); // source pane width (px) — drag-resizable
   const [cmtW, setCmtW] = useState(() => { const w = readLayout().cmtW; return typeof w === "number" ? Math.min(900, Math.max(220, w)) : 380; }); // comments pane width (px) — drag-resizable
@@ -363,6 +364,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   const userAuthorRef = useRef(userAuthor);
   userAuthorRef.current = userAuthor;
   const [updating, setUpdating] = useState<"idle" | "running" | "done" | "failed">("idle");
+  const [restartState, setRestartState] = useState<"idle" | "running" | "failed">("idle");
   const [showResolvedOrphaned, setShowResolvedOrphaned] = useState(() => readLayout().showResolvedOrphaned === true);
   const [selectionText, setSelectionText] = useState("");
   const [composer, setComposer] = useState<{ target: string | null; pos: { x: number; y: number }; span?: SourceSpan | null } | null>(null);
@@ -431,6 +433,22 @@ export function App(props: EditorProps = {}): JSX.Element {
   const docPathRef = useRef<string>(""); // current doc's locator path, for resolving relative links
   const docLinkRef = useRef<string>(""); // shareable address for this doc (host-supplied, else the path)
   const railRef = useRef<HTMLElement>(null);
+  const overlayComments = panes === 1 && commentOverlay;
+  useEffect(() => {
+    if (panes !== 1) setCommentOverlay(false);
+    if (!overlayComments) return;
+    const dismiss = (event: MouseEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || railRef.current?.contains(target) || (target instanceof Element && target.closest(".ap-rendered [data-cmt]"))) return;
+      setCommentOverlay(false);
+    };
+    document.addEventListener("click", dismiss, true);
+    return () => document.removeEventListener("click", dismiss, true);
+  }, [panes, overlayComments]);
+  useEffect(() => {
+    if (!overlayComments || !focused) return;
+    railRef.current?.querySelector(`[data-cmt-card="${CSS.escape(focused)}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, [overlayComments, focused]);
   const editorRef = useRef<SourceEditorHandle>(null);
   // A load()/onNavigated-supplied deep-link comment id, focused once the destination doc + rail
   // have committed. State (not a ref): setting it must itself trigger the focus effect below, so
@@ -603,6 +621,7 @@ export function App(props: EditorProps = {}): JSX.Element {
       setAgentDone(false);
       setAgentMessages([]); // notes belong to the doc we just left — don't carry them over
       setDraftPendingModel(draftPending?.model ?? null); // the banner belongs to the document it was raised for
+      setCommentOverlay(false);
       setActivePreviewLine(null); // a synced line belongs to the doc we just left, not this one
       setStatus(`opened ${path.split("/").pop() ?? path}`);
       void hostApi()
@@ -2223,7 +2242,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   // 1 pane = preview only; 2 panes = preview + one of {source, comments} (tabbed);
   // 3 panes = preview + source + comments.
   const showSource = panes === 3 || (panes === 2 && rightTab === "source");
-  const showComments = panes === 3 || (panes === 2 && rightTab === "comments");
+  const showComments = overlayComments || panes === 3 || (panes === 2 && rightTab === "comments");
 
   // Prev/Next-thread navigation in the comments rail head: step focus through the
   // visible threads in order, disabling at the first/last. `focused` may hold a reply
@@ -2355,22 +2374,22 @@ export function App(props: EditorProps = {}): JSX.Element {
           {updating === "done" ? (
             <>
               {t("banner.updated")} <strong>v{update.latest}</strong> {t("banner.restartToApply")}
+              {restartState === "failed" && <span role="alert" className="ap-update-err">{t("banner.restartFailed")}</span>}
               <span className="ap-spacer" />
               <button
                 className="ap-primary"
+                disabled={restartState === "running"}
                 onClick={async () => {
-                  // Persist unsaved edits, then relaunch into the new version (falling
-                  // back to a plain close if the host can't relaunch). Await the save
-                  // first: the main-process restart calls app.exit(0) immediately, so an
-                  // un-awaited save could be cut off before the write lands.
-                  await awaitSettled(); // an in-flight decision publishes first (its content is only in that continuation)
-                  // Recompute unsaved-ness AFTER the wait: the captured `dirty` predates the
-                  // settle, and a publish whose save failed leaves the applied document dirty —
-                  // a stale false here would restart without flushing the accepted decision.
-                  const current = serialize(docRef.current);
-                  if (current !== savedRef.current) await hostApi().save(current, { kind: "apply", cadence });
-                  if (hostApi().restartApp) await hostApi().restartApp!();
-                  else await hostApi().closeWindow();
+                  setRestartState("running");
+                  try {
+                    await awaitSettled();
+                    const current = serialize(docRef.current);
+                    if (current !== savedRef.current) await hostApi().save(current, { kind: "apply", cadence });
+                    if ((await hostApi().restartApp?.())?.ok) return;
+                  } catch {
+                    // Keep the editor open if saving or launching the replacement fails.
+                  }
+                  setRestartState("failed");
                 }}
               >
                 {t("banner.restart")}
@@ -2632,6 +2651,7 @@ export function App(props: EditorProps = {}): JSX.Element {
               const anchor = target.closest("[data-cmt]");
               if (anchor) {
                 e.preventDefault();
+                if (panes === 1) setCommentOverlay(true);
                 focusComment(anchor.getAttribute("data-cmt")!, true); // clicked in the preview — don't re-scroll the preview
                 return;
               }
@@ -2702,8 +2722,8 @@ export function App(props: EditorProps = {}): JSX.Element {
 
         {showComments && (
           <>
-            <VSplitter width={cmtW} setWidth={setCmtW} />
-          <section className="ap-pane ap-rail" ref={railRef} style={{ width: cmtW }} data-onboard="comments">
+            {!overlayComments && <VSplitter width={cmtW} setWidth={setCmtW} />}
+          <section className={`ap-pane ap-rail${overlayComments ? " ap-rail--overlay" : ""}`} ref={railRef} style={{ width: cmtW }} data-onboard="comments">
             {panes === 2 && <PaneTabs tab={rightTab} onTab={setRightTab} />}
             <div className="ap-rail-scroll">
             <div className="ap-rail-head">

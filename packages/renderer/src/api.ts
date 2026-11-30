@@ -392,7 +392,7 @@ export interface Api {
   /** Desktop only: run the npm self-update; resolves `ok` on success (then restart). */
   applyUpdate?(): Promise<{ ok: boolean }>;
   /** Desktop only: relaunch into the freshly-installed version (same doc). */
-  restartApp?(): Promise<void>;
+  restartApp?(): Promise<{ ok: boolean }>;
   /** First-run tour already shown? Host-provided durable flag (desktop: ~/.inplan).
    *  Undefined when the host doesn't manage it (web falls back to localStorage). */
   onboarded?: boolean;
