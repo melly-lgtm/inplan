@@ -2314,6 +2314,7 @@ export function App(props: EditorProps = {}): JSX.Element {
 
       {draftPendingModel !== null && bodyEmpty && (
         <div className="ap-banner" role="status">
+          <span className="ap-spinner-sm" aria-hidden="true" />
           {t("banner.draftPending", { model: draftPendingModel })}{" "}
           <button className="ap-link" onClick={() => setDraftPendingModel(null)}>
             {t("banner.dismiss")}

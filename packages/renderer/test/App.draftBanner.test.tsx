@@ -48,6 +48,11 @@ describe("the 'agent may be writing the first draft' banner", () => {
     mount("", { model: "Opus 5.5" });
     await renderApp();
     expect(screen.getByText(BANNER)).toBeTruthy();
+    // A small spinner sits inside the banner to convey "in progress".
+    const banner = screen.getByRole("status");
+    const spinner = banner.querySelector(".ap-spinner-sm");
+    expect(spinner).toBeTruthy();
+    expect(spinner!.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("is never shown for a document no agent created, nor once it has content", async () => {
