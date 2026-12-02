@@ -66,6 +66,21 @@ describe("copy link to a single comment", () => {
     expect(written).toEqual(["https://inplan.ai/new?new=cmt-a"]);
   });
 
+  it("updates and clears comment links across host navigation", async () => {
+    const { navigate } = await open({ shareLink: "https://inplan.ai/old", commentLinkParam: "cmt" });
+    navigate({ content: DOC, path: "/without-comments", shareLink: "https://inplan.ai/other" });
+    await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    expect(screen.queryByText("Copy link to this comment")).toBeNull();
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+
+    navigate({ content: DOC, path: "/new", shareLink: "https://inplan.ai/new", commentLinkParam: "new" });
+    await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    fireEvent.click(screen.getByText("Copy link to this comment"));
+    expect(written).toEqual(["https://inplan.ai/new?new=cmt-a"]);
+  });
+
   it("removes the comment-link action when navigation omits host opt-in", async () => {
     const { navigate } = await open({ shareLink: "https://inplan.ai/old", commentLinkParam: "cmt" });
     navigate({ content: DOC, path: "/new", shareLink: "https://inplan.ai/new" });
