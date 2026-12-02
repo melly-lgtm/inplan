@@ -299,6 +299,8 @@ export const EN: Catalog = {
   "thread.save": "Save",
   "thread.more": "More",
   "thread.copyDocLink": "Copy link to document",
+  "thread.copyCommentLink": "Copy link to this comment",
+  "msg.commentLinkGone": "The comment this link points to no longer exists.",
   "msg.copyDocLinkDone": "Link copied to the clipboard.",
   "msg.copyDocLinkFailed": "Copying the link failed — nothing was placed on the clipboard.",
   "thread.modify": "Modify",
