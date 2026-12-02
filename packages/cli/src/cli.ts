@@ -247,7 +247,9 @@ function spawnApp(file: string): number | null {
   // Electron binary acts as Node), and an editor inheriting it starts as plain Node and exits at once
   // — no window. That is exactly the path the app's Restart takes (launch-editor, below).
   const { ELECTRON_RUN_AS_NODE: _runAsNode, ...inherited } = process.env;
-  const env = { ...inherited, INPLAN_CLI: process.argv[1] ?? "" };
+  // INPLAN_NODE: the real Node that runs this CLI, so the editor's Restart can re-run the CLI without
+  // relying on `node` being on a GUI-launched app's PATH (Electron itself can't be that Node).
+  const env = { ...inherited, INPLAN_CLI: process.argv[1] ?? "", ...(process.versions.electron ? {} : { INPLAN_NODE: process.execPath }) };
   // Prefer an explicit override (dev: points at electron-vite or a chosen Electron).
   const override = process.env.INPLAN_APP_CMD;
   if (override) {

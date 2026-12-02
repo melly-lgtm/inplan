@@ -59,6 +59,16 @@ describe("inplan launch-editor (the app's Restart)", () => {
     expect(readFileSync(`${file}.env`, "utf8")).toBe("undefined");
   });
 
+  it("tells the editor which Node runs the CLI, so Restart doesn't depend on `node` being on its PATH", async () => {
+    const file = join(home, "plan.md");
+    writeFileSync(file, "# Plan\n");
+    const nodeEditor = `${process.execPath} -e "require('fs').writeFileSync(process.argv[1] + '.node', String(process.env.INPLAN_NODE))"`;
+    const env = { ...scrubAgentEnv(process.env), INPLAN_HOME: home, INPLAN_SIDECAR_DIR: join(home, "sidecars"), INPLAN_APP_CMD: nodeEditor, CI: "1" };
+    expect(spawnSync(process.execPath, [CLI, "launch-editor", file], { env, encoding: "utf8" }).status).toBe(0);
+    expect(await waitFor(() => existsSync(`${file}.node`), 5000)).toBe(true);
+    expect(readFileSync(`${file}.node`, "utf8")).toBe(process.execPath);
+  });
+
   it("fails cleanly, starting nothing, for a file that doesn't exist", () => {
     const r = run(["launch-editor", join(home, "missing.md")]);
     expect(r.status).toBe(1);

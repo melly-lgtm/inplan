@@ -84,6 +84,16 @@ describe("App panes / tabs / zoom (memory-backed)", () => {
     expect(document.querySelector(".ap-rail")).toBeNull();
   });
 
+  it("opens the single-pane overlay when a document loads with a comment deep link", async () => {
+    const content = '# Plan\n\nBody.\n\n<!--inplan v1\n[{"id":"cmt-abc123","author":"Agent","date":"2026-01-01T00:00:00Z","anchor":"doc","resolved":true,"text":"Linked comment."}]\n-->\n';
+    const { api } = createMemoryApi({ content });
+    window.api = { ...api, load: async () => ({ ...(await api.load()), focusCommentId: "cmt-abc123" }) };
+    localStorage.setItem("ap-layout", JSON.stringify({ panes: 1 }));
+    const { App } = await import("../src/App");
+    render(<App />);
+    expect((await screen.findByText("Linked comment.")).closest(".ap-rail--overlay")).toBeTruthy();
+  });
+
   it("3-pane shows both source and comments at once (tabs disappear)", async () => {
     const { App } = await import("../src/App");
     render(<App />);

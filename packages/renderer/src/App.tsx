@@ -2126,13 +2126,17 @@ export function App(props: EditorProps = {}): JSX.Element {
   useEffect(() => {
     if (!loaded || !pendingFocusCommentId) return;
     const id = pendingFocusCommentId;
-    setPendingFocusCommentId(null);
     const c = doc.comments.find((x) => x.id === id);
     const rootId = c?.parentId ?? id;
     if (!visible.some((o) => o.thread.root.id === rootId)) setShowResolvedOrphaned(true);
-    const raf = requestAnimationFrame(() => focusComment(id));
+    if (panes === 1) setCommentOverlay(true);
+    if (panes === 2 && rightTab !== "comments") setRightTab("comments");
+    const raf = requestAnimationFrame(() => {
+      focusComment(id);
+      setPendingFocusCommentId(null);
+    });
     return () => cancelAnimationFrame(raf);
-  }, [loaded, pendingFocusCommentId, focusComment, doc.comments, visible]);
+  }, [loaded, pendingFocusCommentId, focusComment, doc.comments, visible, panes, rightTab]);
   // Reveal-toggle tooltip: only name the categories that actually have hidden comments
   // (the button itself is hidden when both counts are 0 — nothing to reveal).
   const revealTip =

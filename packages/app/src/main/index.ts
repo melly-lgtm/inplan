@@ -4,8 +4,8 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from "electro
 import { APP_ICON_DATA_URL } from "./appIcon";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Acceptance, Cadence, SaveOptions, Settings } from "@inplan/renderer";
@@ -728,6 +728,10 @@ function registerIpc(): void {
   // npm may have replaced the Electron executable this process started from. Use
   // the system Node that runs the npm CLI, and keep this window until its replacement appears.
   let restarting = false;
+  const logRestart = (msg: string): void => {
+    // Restart runs with no terminal; leave a trace so a failed one can be diagnosed.
+    try { appendFileSync(join(homedir(), ".inplan", "restart.log"), `${new Date().toISOString()} ${msg}\n`); } catch { /* best-effort */ }
+  };
   ipcMain.handle("app:restart", async () => {
     const file = session?.paths.file;
     const cli = process.env.INPLAN_CLI;
@@ -738,16 +742,26 @@ function registerIpc(): void {
       dir = mkdtempSync(join(tmpdir(), "inplan-restart-"));
       const readyPath = join(dir, "ready");
       const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = process.env;
-      const launched = await new Promise<boolean>((done) => {
-        execFile("node", [cli, "launch-editor", file], { env: { ...env, INPLAN_RESTART_READY: readyPath }, timeout: 20_000 }, (err, stdout) => {
-          try { done(!err && JSON.parse(stdout.trim()).status === "launched"); }
-          catch { done(false); }
+      // A GUI-launched app may not have `node` on PATH, so try the Node that started the CLI first,
+      // then PATH, then this Electron acting as Node (last: after an update it may be a different build).
+      const attempts: Array<[string, Record<string, string | undefined>]> = [];
+      if (process.env.INPLAN_NODE) attempts.push([process.env.INPLAN_NODE, {}]);
+      attempts.push(["node", {}], [process.execPath, { ELECTRON_RUN_AS_NODE: "1" }]);
+      let launched = false;
+      for (const [exe, extra] of attempts) {
+        launched = await new Promise<boolean>((done) => {
+          execFile(exe, [cli, "launch-editor", file], { env: { ...env, ...extra, INPLAN_RESTART_READY: readyPath }, timeout: 20_000 }, (err, stdout, stderr) => {
+            try { done(!err && JSON.parse(stdout.trim()).status === "launched"); }
+            catch { done(false); }
+            finally { if (err) logRestart(`launch via ${exe} failed: ${err.message} ${stderr.trim()}`); }
+          });
         });
-      });
+        if (launched) break;
+      }
       if (!launched) return { ok: false };
       const deadline = Date.now() + 15_000;
       while (!existsSync(readyPath)) {
-        if (Date.now() >= deadline) return { ok: false };
+        if (Date.now() >= deadline) { logRestart("the replacement started but never reported ready"); return { ok: false }; }
         await new Promise((done) => setTimeout(done, 100));
       }
     } catch {
