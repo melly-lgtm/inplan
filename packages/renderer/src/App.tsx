@@ -2802,6 +2802,7 @@ export function App(props: EditorProps = {}): JSX.Element {
                   docLink={() => docLinkRef.current}
                   commentLink={(id) => commentLinkFor(docLinkRef.current, commentLinkParamRef.current, id)}
                   onCopyOutcome={(ok) => setStatus(t(ok ? "msg.copyDocLinkDone" : "msg.copyDocLinkFailed"))}
+                  onCopyCommentOutcome={(ok) => setStatus(t(ok ? "msg.copyCommentLinkDone" : "msg.copyCommentLinkFailed"))}
                 />
               </Fragment>
             ))}
@@ -3536,6 +3537,7 @@ function ThreadCard(props: {
   /** Report the copy's outcome on the status line (the menu closes on click, so its own label
    *  cannot carry the result). */
   onCopyOutcome: (ok: boolean) => void;
+  onCopyCommentOutcome: (ok: boolean) => void;
 }): JSX.Element {
   const { thread, body, disabled, orphaned } = props;
   const t = useT();
@@ -3628,8 +3630,8 @@ function ThreadCard(props: {
                     <button
                       onClick={() => {
                         const write = navigator.clipboard?.writeText?.(props.commentLink(c.id));
-                        if (write) void write.then(() => props.onCopyOutcome(true), () => props.onCopyOutcome(false));
-                        else props.onCopyOutcome(false);
+                        if (write) void write.then(() => props.onCopyCommentOutcome(true), () => props.onCopyCommentOutcome(false));
+                        else props.onCopyCommentOutcome(false);
                         setMenuOpenId(null);
                       }}
                     >

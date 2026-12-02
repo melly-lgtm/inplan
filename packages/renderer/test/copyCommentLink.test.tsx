@@ -17,11 +17,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-async function open(extra: Partial<DocPayload>, path = "/docs/plan.md"): Promise<void> {
+async function open(extra: Partial<DocPayload>, path = "/docs/plan.md"): Promise<{ navigate: (payload: DocPayload) => void }> {
   const session = createMemoryApi({ content: DOC, path });
-  setHostApi({ ...session.api, load: async () => ({ ...(await session.api.load()), ...extra }) });
+  let navigated: ((payload: DocPayload) => void) | undefined;
+  setHostApi({ ...session.api, load: async () => ({ ...(await session.api.load()), ...extra }), onNavigated: (cb) => { navigated = cb; return () => { navigated = undefined; }; } });
   render(<App />);
   await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+  return { navigate: (payload) => navigated?.(payload) };
 }
 
 describe("copy link to a single comment", () => {
@@ -46,6 +48,39 @@ describe("copy link to a single comment", () => {
     expect(screen.getByText("Copy link to document")).toBeTruthy();
   });
 
+  it.each([
+    ["a local file", "/Users/me/plan.md"],
+    ["a malformed URL", "http://[bad"],
+  ])("does not offer a link for %s", async (_, shareLink) => {
+    await open({ shareLink, commentLinkParam: "cmt" });
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    expect(screen.queryByText("Copy link to this comment")).toBeNull();
+  });
+
+  it("uses the new host link and parameter after navigation", async () => {
+    const { navigate } = await open({ shareLink: "https://inplan.ai/old", commentLinkParam: "old" });
+    navigate({ content: DOC, path: "/new", shareLink: "https://inplan.ai/new", commentLinkParam: "new" });
+    await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    fireEvent.click(screen.getByText("Copy link to this comment"));
+    expect(written).toEqual(["https://inplan.ai/new?new=cmt-a"]);
+  });
+
+  it("removes the comment-link action when navigation omits host opt-in", async () => {
+    const { navigate } = await open({ shareLink: "https://inplan.ai/old", commentLinkParam: "cmt" });
+    navigate({ content: DOC, path: "/new", shareLink: "https://inplan.ai/new" });
+    await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    expect(screen.queryByText("Copy link to this comment")).toBeNull();
+  });
+
+  it("reports a comment-link clipboard failure", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")) } });
+    await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt" });
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    fireEvent.click(screen.getByText("Copy link to this comment"));
+    await waitFor(() => expect(document.body.textContent).toContain("Copying the comment link failed"));
+  });
   it("reports a dangling deep link", async () => {
     await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt", focusCommentId: "cmt-gone" });
     expect(await screen.findByText("The comment this link points to no longer exists.")).toBeTruthy();
