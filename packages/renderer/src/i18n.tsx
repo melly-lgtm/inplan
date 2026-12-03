@@ -147,6 +147,7 @@ export const EN: Catalog = {
   "msg.proposedReview": "agent proposed changes — review below",
   "msg.agentUpdated": "agent updated the document",
   "msg.agentDraftKeptBoth": "The agent wrote its draft while you were typing — it is below your text. Both are kept; nothing is saved yet.",
+  "msg.agentDraftRevised": "The agent revised its draft below your text — the new version is shown. Nothing is saved yet.",
   "msg.agentUpdatedKept": "The agent updated the document — its version is shown, and your other unsaved edits are kept.",
   "msg.agentUpdatedUnsaved": "The agent updated the document — your unsaved edits are kept here. Save or reopen to see its version.",
   "msg.agentCommented": "The agent left a comment — it is in the rail. Your unsaved edits are untouched.",

@@ -39,5 +39,20 @@ describe("SourceEditor: an outside value change", () => {
     expect(view.state.doc.toString()).toBe("aaa");
     rerender(<SourceEditor ref={ref} value={"aaaa"} editable onChange={() => {}} />); // overlapping prefix/suffix
     expect(view.state.doc.toString()).toBe("aaaa");
+    rerender(<SourceEditor ref={ref} value={"a"} editable onChange={() => {}} />); // pure deletion
+    expect(view.state.doc.toString()).toBe("a");
+    rerender(<SourceEditor ref={ref} value={"a\u{1F600}b"} editable onChange={() => {}} />);
+    rerender(<SourceEditor ref={ref} value={"a\u{1F600}\u{1F600}b"} editable onChange={() => {}} />); // surrogate pairs
+    expect(view.state.doc.toString()).toBe("a\u{1F600}\u{1F600}b");
+    rerender(<SourceEditor ref={ref} value={"a\u{1F601}\u{1F600}b"} editable onChange={() => {}} />); // differs in a low surrogate only
+    expect(view.state.doc.toString()).toBe("a\u{1F601}\u{1F600}b");
+  });
+
+  it("an outside change can empty the document, and fill it again", () => {
+    const { ref, view, rerender } = mount("something");
+    rerender(<SourceEditor ref={ref} value={""} editable onChange={() => {}} />);
+    expect(view.state.doc.toString()).toBe("");
+    rerender(<SourceEditor ref={ref} value={"new"} editable onChange={() => {}} />);
+    expect(view.state.doc.toString()).toBe("new");
   });
 });

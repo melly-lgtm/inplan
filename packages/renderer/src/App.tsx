@@ -519,7 +519,10 @@ export function App(props: EditorProps = {}): JSX.Element {
   // branch of onExternalChange): the body both sides last agreed on, so a later landing is compared
   // against it rather than the save. Valid only while `saved` is still the saved baseline of `path`
   // — any save or load moves savedRef, which retires it without every save path having to know.
-  const landedBodyRef = useRef<{ path: string; saved: string; body: string } | null>(null);
+  // `prefix` + `inserted` is the buffer body that taking produced (`prefix` is the human's text
+  // and separator when both were kept, "" when the agent's body was taken outright), so a later
+  // revision of the same draft can replace what was inserted while the buffer is still exactly that.
+  const landedBodyRef = useRef<{ path: string; saved: string; body: string; prefix: string; inserted: string } | null>(null);
   // Last content written to ANY store (canonical or backup). State, not a ref, so the Save button
   // and status bar re-render when a save resolves — a turn-mode Save writes a backup, which clears
   // the unsaved indicator even though the canonical file (the `dirty` baseline) hasn't changed.
@@ -878,19 +881,30 @@ export function App(props: EditorProps = {}): JSX.Element {
           const bodyBase = heldBody ?? savedBody;
           const blank = (s: string) => s.trim() === "";
           let body = prevDoc.body;
-          let bodyTake: "none" | "taken" | "both" = "none";
+          let bodyTake: "none" | "taken" | "both" | "revised" = "none";
+          let prefix = "";
+          let inserted = incoming.body;
           // Only where this editor's buffer is what a save writes: a host whose binding persists
           // the body has the agent's text in the shared document already, and does not advance
           // savedRef, so neither comparison means anything there.
           if (!hostApi().binding?.setText && bodyBase !== null && !(blank(bodyBase) ? blank(incoming.body) : incoming.body === bodyBase)) {
-            if (prevDoc.body === bodyBase || (blank(bodyBase) && blank(prevDoc.body))) {
+            if (heldBody !== null && held!.prefix !== "" && prevDoc.body === held!.prefix + held!.inserted) {
+              // The agent revised a draft kept below the human's text, and nobody has touched the
+              // buffer since: swap the old draft for the new one, keeping the human's text above.
+              prefix = held!.prefix;
+              inserted = incoming.body.replace(/^\s+/, "");
+              body = prefix + inserted;
+              bodyTake = "revised";
+            } else if (prevDoc.body === bodyBase || (blank(bodyBase) && blank(prevDoc.body))) {
               body = incoming.body;
               bodyTake = "taken";
             } else if (blank(bodyBase) && heldBody === null) {
-              body = prevDoc.body + (prevDoc.body.endsWith("\n\n") ? "" : prevDoc.body.endsWith("\n") ? "\n" : "\n\n") + incoming.body.replace(/^\s+/, "");
+              prefix = prevDoc.body + (prevDoc.body.endsWith("\n\n") ? "" : prevDoc.body.endsWith("\n") ? "\n" : "\n\n");
+              inserted = incoming.body.replace(/^\s+/, "");
+              body = prefix + inserted;
               bodyTake = "both";
             }
-            if (bodyTake !== "none") landedBodyRef.current = { path: docPathRef.current, saved: savedRef.current, body: incoming.body };
+            if (bodyTake !== "none") landedBodyRef.current = { path: docPathRef.current, saved: savedRef.current, body: incoming.body, prefix, inserted };
           }
           const withComments = commentStore ? { ...prevDoc, body, comments: storeList! } : { ...prevDoc, body, comments: orderComments([...revised, ...arriving]) };
           // What settled is not the human's work: undo must not be able to remove or rewind it
@@ -915,7 +929,7 @@ export function App(props: EditorProps = {}): JSX.Element {
           const bodyMoved = bodyBase === null ? true : savedRef.current === "" && heldBody === null ? incoming.body.trim() !== "" : incoming.body !== bodyBase;
           if (bodyTake !== "none") {
             // The body is in the buffer now, so it is not withheld: say what happened to it.
-            setStatus(t(bodyTake === "both" ? "msg.agentDraftKeptBoth" : "msg.agentUpdatedKept"));
+            setStatus(t(bodyTake === "both" ? "msg.agentDraftKeptBoth" : bodyTake === "revised" ? "msg.agentDraftRevised" : "msg.agentUpdatedKept"));
             return;
           }
           // Announce what the RAIL gained: on a store host the rail shows the store's list, and
