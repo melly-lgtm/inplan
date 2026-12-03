@@ -29,13 +29,23 @@ export interface AgentEditEvaluation {
   changed: boolean;
 }
 
+/** Identity of an integrity error across two versions of a document. The WHOLE error — code,
+ *  comment and message — so only an identical error counts as inherited: an edit that makes an
+ *  existing error worse (a third anchor link where the canonical already had two) changes the
+ *  message and is refused as new. The flip side is deliberate: a partial repair (three links down
+ *  to two) is refused too, since it still leaves the document corrupt; a full repair passes. */
+const integrityKey = (e: IntegrityError): string => `${e.code}\u0000${e.commentId ?? ""}\u0000${e.message}`;
+
 /**
  * Evaluate an agent's edit before accepting it as canonical:
  *  - newly orphaned span comments (anchor link removed) require confirmation;
  *  - on confirmation those comment objects — and any of their replies that are
  *    ALSO explicitly confirmed, transitively — are removed from the document;
  *  - any *structural* corruption (dangling links, duplicate/malformed ids,
- *    a reply with a link, a missing parent) is a hard error.
+ *    a reply with a link, a missing parent) that the edit INTRODUCES is a hard
+ *    error. Corruption already in the canonical (identical per `integrityKey`)
+ *    is not the agent's doing, and refusing it would lock every edit out until
+ *    a human repaired it (#118).
  *
  * `span_missing_link` is deliberately excluded from the hard-error set because
  * it is the orphaned-comment condition the confirm gate already handles.
@@ -104,8 +114,15 @@ export function evaluateAgentEdit(
   const danglingIds = new Set(dangling.map((c) => c.id));
   const unconfirmed = [...lost.filter((c) => !confirmed.has(c.id)), ...dangling];
 
+  // Corruption the canonical ALREADY carries is not this edit's doing, and refusing on it locks the
+  // agent out of the very document it would need to repair (#118): every edit, even a no-op, would
+  // inherit the error. The gate refuses only what the edit introduces.
+  const inherited = new Set(checkIntegrity(canonical).errors.map(integrityKey));
   const integrityErrors = checkIntegrity(accepted).errors.filter(
-    (e) => e.code !== "span_missing_link" && !(e.code === "missing_parent" && e.commentId !== undefined && danglingIds.has(e.commentId)),
+    (e) =>
+      e.code !== "span_missing_link" &&
+      !(e.code === "missing_parent" && e.commentId !== undefined && danglingIds.has(e.commentId)) &&
+      !inherited.has(integrityKey(e)),
   );
 
   return {

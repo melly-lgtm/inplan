@@ -6,6 +6,7 @@
 
 import type { DocumentStore } from "@inplan/core/node";
 import type { PluginGate } from "./pluginGate";
+import type { RemoteDocState } from "./remoteDocState";
 
 export interface HydrateInput {
   /** Does the working copy already exist on disk? */
@@ -149,4 +150,21 @@ export type DemoteSource =
 export function demoteSource({ hubReadable, fromStore }: { hubReadable: boolean; fromStore: boolean }): DemoteSource {
   if (hubReadable) return { use: "hub" };
   return fromStore ? { use: "store" } : { use: "abort", reason: "hub_unreadable" };
+}
+
+/**
+ * The live-collab answer to an integrity refusal (#118): replace the refused working copy with the
+ * hub's canonical, keeping the refused text aside, and describe both for the `integrity_error`
+ * output. The canonical is read FIRST: an unreachable hub rejects before anything on disk changes,
+ * so the copy is never swapped for nothing.
+ */
+export async function recoverRefusedCopy(gate: Pick<PluginGate, "readCanonical">, rds: Pick<RemoteDocState, "replaceRefusedCopy" | "workFile">): Promise<{ workFile: string; refusedCopy?: string; message: string }> {
+  const fresh = await gate.readCanonical();
+  const refusedCopy = rds.replaceRefusedCopy(fresh);
+  const kept = refusedCopy ? `; the refused text is at ${refusedCopy}` : "";
+  return {
+    workFile: rds.workFile,
+    ...(refusedCopy ? { refusedCopy } : {}),
+    message: `The working copy was refreshed from the latest canonical${kept}. Re-apply your edit to ${rds.workFile} and re-run.`,
+  };
 }

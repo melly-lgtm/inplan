@@ -42,7 +42,7 @@ import { evaluateAgentEdit } from "./gate";
 import { addComment, AddCommentError } from "./commentAdd";
 import { docPaths, sidecarRoot, type DocPaths } from "./paths";
 import { loadPluginGate, loadPluginGateOutcome, resolveHubUrl, type PluginAbsenceReason, type PluginGate } from "./pluginGate";
-import { demoteSource, shouldHydrateWorkFile, pendingRequiresReplay, postTurnAction, trackGateDegradations, type WaitOutcome } from "./liveSync";
+import { demoteSource, recoverRefusedCopy, shouldHydrateWorkFile, pendingRequiresReplay, postTurnAction, trackGateDegradations, type WaitOutcome } from "./liveSync";
 import { RemoteDocState, isDecidedProposalCorpse, utf8Bytes } from "./remoteDocState";
 import { announcePresence, presenceTokenResolver } from "./presence";
 import { awaitReopen, onceAtATime, wakePredicate, waitForActions } from "./wait";
@@ -388,6 +388,12 @@ export interface WaitBackend {
    *  network: the park just failed, so a remote read here would stall the failure report on the
    *  very outage it is reporting. Unset (or undefined) simply omits the id. */
   localPendingProposalId?: () => string | undefined;
+  /** Called when the gate refuses the edit on integrity. A backend whose document is a disposable
+   *  COPY of a canonical held elsewhere (the live-collab working file) sets the refused text aside
+   *  and refreshes the copy, so a stale or broken copy cannot block every later attach (#118); the
+   *  returned fields join the integrity_error output. Unset for a file the human owns — that file
+   *  IS the document and is never replaced. */
+  onIntegrityRefused?: () => Promise<Record<string, unknown>>;
 }
 
 /** Local sidecar-file backend for a document on disk. */
@@ -519,7 +525,8 @@ export async function waitCycle(
     return "exiting";
   }
   if (!ev.integrityOk) {
-    output({ status: "integrity_error", errors: ev.integrityErrors });
+    const recovery = backend.onIntegrityRefused ? await backend.onIntegrityRefused().catch(() => ({})) : {};
+    output({ status: "integrity_error", errors: ev.integrityErrors, ...recovery });
     exitAfterFlush(2);
     return "exiting";
   }
@@ -1915,6 +1922,10 @@ async function runRemote(cmd: string, docId: string, explicitCursor: number | nu
         history: async () => (await live.channel.readSince(0)).entries,
         logExit: () => {},
         localPendingProposalId: () => rds.pendingProposal()?.id, // local file read only — see WaitBackend
+        // A refused working copy must not stay in place: attaching validates it, so it would refuse
+        // every later run too, locking the agent out exactly when the doc needs it (#118). Keep the
+        // refused text beside the copy, refresh the copy from the hub, and say where both are.
+        onIntegrityRefused: () => recoverRefusedCopy(gate, rds),
         ...(onSaveLocallyGate ? { onSaveLocally: onSaveLocallyGate } : {}),
       },
       explicitCursor,

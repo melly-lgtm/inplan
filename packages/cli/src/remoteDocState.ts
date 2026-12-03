@@ -134,6 +134,34 @@ export class RemoteDocState {
     if (existsSync(this.pendingPath)) rmSync(this.pendingPath);
   }
 
+  /** Where a refused working copy with this text is kept (see replaceRefusedCopy). Content-
+   *  addressed, so a second, different refusal never overwrites the first, and refusing the same
+   *  text twice keeps one file. */
+  refusedPathFor(text: string): string {
+    return `${this.workFile}.refused-${hashBody(text).slice(0, 12)}.md`;
+  }
+
+  /**
+   * The gate refused the working copy on integrity (#118). The copy is disposable — the document
+   * lives on the hub — but left in place it is validated again on every attach and refused again,
+   * so a stale or broken copy locks the agent out for good. Keep its text aside (the agent may
+   * still want it), then replace the copy with `fresh` canonical and mark it synced, so the next
+   * attach hydrates normally. A pending replay is cleared: what it would have replayed is exactly
+   * the refused text, now kept aside. The proposal record is not touched — it tracks a proposal
+   * already in the cloud, independent of this copy. Order matters: the refused text is written
+   * BEFORE the copy is replaced, so a crash between the two never loses it.
+   * Returns the path the refused text was kept at, or null if there was no copy.
+   */
+  replaceRefusedCopy(fresh: string): string | null {
+    const refused = this.readWorkFile();
+    const kept = refused !== null ? this.refusedPathFor(refused) : null;
+    if (refused !== null && kept !== null) writeFileSync(kept, refused);
+    this.writeWorkFile(fresh);
+    this.recordSynced(fresh);
+    this.clearReplayPending();
+    return kept;
+  }
+
   // ── Proposal record: the durable "did my edit land?" signal (#88) ─────────────────────────────
 
   /**
