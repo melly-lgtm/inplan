@@ -134,6 +134,30 @@ export class RemoteDocState {
     if (existsSync(this.pendingPath)) rmSync(this.pendingPath);
   }
 
+  /** Where a refused working copy is kept (see replaceRefusedCopy). */
+  get refusedPath(): string {
+    return `${this.workFile}.refused.md`;
+  }
+
+  /**
+   * The gate refused the working copy on integrity (#118). The copy is disposable — the document
+   * lives on the hub — but left in place it is validated again on every attach and refused again,
+   * so a stale or broken copy locks the agent out for good. Keep its text at `refusedPath` (the
+   * agent may still want it), then replace the copy with `fresh` canonical and mark it synced, so
+   * the next attach hydrates normally. A pending replay is cleared: what it would have replayed is
+   * exactly the refused text, now kept aside. Order matters — the refused text is written BEFORE
+   * the copy is replaced, so a crash between the two never loses it.
+   * Returns the path the refused text was kept at, or null if there was no copy.
+   */
+  replaceRefusedCopy(fresh: string): string | null {
+    const refused = this.readWorkFile();
+    if (refused !== null) writeFileSync(this.refusedPath, refused);
+    this.writeWorkFile(fresh);
+    this.recordSynced(fresh);
+    this.clearReplayPending();
+    return refused !== null ? this.refusedPath : null;
+  }
+
   // ── Proposal record: the durable "did my edit land?" signal (#88) ─────────────────────────────
 
   /**

@@ -250,3 +250,28 @@ describe("legacy formats + hydration input (back-compat)", () => {
     expect(shouldHydrateWorkFile(s.hydrateInput())).toBe(true);
   });
 });
+
+// #118: a working copy the gate refused on integrity is validated again on every attach — left in
+// place it refuses forever. It is replaced with fresh canonical, its text kept aside.
+describe("replaceRefusedCopy", () => {
+  it("keeps the refused text, refreshes the copy, and marks it synced so the next attach hydrates", () => {
+    s.writeWorkFile("stale, broken copy");
+    s.recordSynced("an older sync");
+    s.markReplayPending();
+    expect(shouldHydrateWorkFile(s.hydrateInput())).toBe(false); // the lockout: never refreshed
+
+    const kept = s.replaceRefusedCopy("fresh canonical");
+
+    expect(kept).toBe(s.refusedPath);
+    expect(readFileSync(s.refusedPath, "utf8")).toBe("stale, broken copy");
+    expect(s.readWorkFile()).toBe("fresh canonical");
+    expect(s.replayPending()).toBe(false); // the replay it held is exactly the refused text
+    expect(shouldHydrateWorkFile(s.hydrateInput())).toBe(true); // next attach refreshes normally
+  });
+
+  it("with no copy on disk, seeds the copy and keeps nothing", () => {
+    expect(s.replaceRefusedCopy("fresh canonical")).toBeNull();
+    expect(existsSync(s.refusedPath)).toBe(false);
+    expect(s.readWorkFile()).toBe("fresh canonical");
+  });
+});

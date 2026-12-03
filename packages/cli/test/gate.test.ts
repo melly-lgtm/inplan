@@ -38,6 +38,37 @@ describe("evaluateAgentEdit", () => {
     expect(ev.integrityOk).toBe(false);
     expect(ev.integrityErrors.map((e) => e.code)).toContain("dangling_link");
   });
+
+  // #118: corruption the canonical already carries must not lock the agent out of the document.
+  describe("inherited corruption", () => {
+    const doubled = serialize({ body: "Use [Postgres](#cmt-abc123) and [again](#cmt-abc123).", comments: [comment] });
+
+    it("accepts an unchanged document whose canonical is already corrupt", () => {
+      const ev = evaluateAgentEdit(doubled, doubled, new Set());
+      expect(ev.integrityErrors).toEqual([]);
+      expect(ev.integrityOk).toBe(true);
+    });
+
+    it("accepts an unrelated edit to an already-corrupt canonical", () => {
+      const edited = doubled.replace("Use ", "We use ");
+      const ev = evaluateAgentEdit(doubled, edited, new Set());
+      expect(ev.changed).toBe(true);
+      expect(ev.integrityOk).toBe(true);
+    });
+
+    it("still refuses corruption the edit introduces", () => {
+      const ev = evaluateAgentEdit(canonicalText, doubled, new Set());
+      expect(ev.integrityOk).toBe(false);
+      expect(ev.integrityErrors.map((e) => e.code)).toEqual(["span_duplicate_link"]);
+    });
+
+    it("refuses new corruption alongside inherited corruption, reporting only the new", () => {
+      const both = doubled.replace("Use ", "Use [x](#cmt-zzzzzz) ");
+      const ev = evaluateAgentEdit(doubled, both, new Set());
+      expect(ev.integrityOk).toBe(false);
+      expect(ev.integrityErrors.map((e) => e.code)).toEqual(["dangling_link"]);
+    });
+  });
 });
 
 describe("evaluateAgentEdit — descendant confirmation", () => {

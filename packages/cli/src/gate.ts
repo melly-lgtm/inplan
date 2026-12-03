@@ -69,6 +69,10 @@ export interface AgentEditEvaluation {
  * shape for ancestry would fall for exactly that. Current only fills in ids canonical never had —
  * genuinely new comments added in this same edit.
  */
+/** Identity of an integrity error across two versions of a document: the failing comment when
+ *  there is one (its message can carry counts that legitimately differ), else the message. */
+const integrityKey = (e: IntegrityError): string => `${e.code}\u0000${e.commentId ?? e.message}`;
+
 export function evaluateAgentEdit(
   canonicalText: string,
   currentText: string,
@@ -104,8 +108,15 @@ export function evaluateAgentEdit(
   const danglingIds = new Set(dangling.map((c) => c.id));
   const unconfirmed = [...lost.filter((c) => !confirmed.has(c.id)), ...dangling];
 
+  // Corruption the canonical ALREADY carries is not this edit's doing, and refusing on it locks the
+  // agent out of the very document it would need to repair (#118): every edit, even a no-op, would
+  // inherit the error. The gate refuses only what the edit introduces.
+  const inherited = new Set(checkIntegrity(canonical).errors.map(integrityKey));
   const integrityErrors = checkIntegrity(accepted).errors.filter(
-    (e) => e.code !== "span_missing_link" && !(e.code === "missing_parent" && e.commentId !== undefined && danglingIds.has(e.commentId)),
+    (e) =>
+      e.code !== "span_missing_link" &&
+      !(e.code === "missing_parent" && e.commentId !== undefined && danglingIds.has(e.commentId)) &&
+      !inherited.has(integrityKey(e)),
   );
 
   return {
