@@ -89,7 +89,8 @@ export type PluginGateOutcome = { gate: PluginGate; reason: null } | { gate: nul
  * explicit server denial yields `unentitled`. The plugin owns reachability — its read/apply time
  * out, and the caller falls back to the file.
  */
-export async function loadPluginGateOutcome(session: string, options: LoadPluginGateOptions, deps: PluginGateDeps = defaultDeps): Promise<PluginGateOutcome> {
+export async function loadPluginGateOutcome(session: string, options: LoadPluginGateOptions, overrides: Partial<PluginGateDeps> = {}): Promise<PluginGateOutcome> {
+  const deps: PluginGateDeps = { ...defaultDeps, ...overrides };
   try {
     const { plugin, reason } = await deps.resolve({
       apiBase: options.apiBase ?? PLUGIN_HTTP,
@@ -117,7 +118,7 @@ export async function loadPluginGateOutcome(session: string, options: LoadPlugin
  * {@link loadPluginGateOutcome} for callers that only need "gate or not" (the local-file wait path,
  * which silently runs file-backed without the plugin).
  */
-export async function loadPluginGate(session: string, options: LoadPluginGateOptions, deps: PluginGateDeps = defaultDeps): Promise<PluginGate | null> {
+export async function loadPluginGate(session: string, options: LoadPluginGateOptions, deps: Partial<PluginGateDeps> = {}): Promise<PluginGate | null> {
   try {
     return (await loadPluginGateOutcome(session, options, deps)).gate;
   } catch {
