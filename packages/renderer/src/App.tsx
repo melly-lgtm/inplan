@@ -1140,7 +1140,9 @@ export function App(props: EditorProps = {}): JSX.Element {
   useEffect(() => {
     const onDurable = hostApi().onDurable;
     if (!loaded || !onDurable) return;
-    return onDurable(() => setStatus("saved"));
+    return onDurable(() => {
+      if (!dirtyRef.current) setStatus(t("msg.autosaved"));
+    });
   }, [loaded]);
 
   // Keep main informed of unsaved state so window-close can prompt Save/Don't Save.
