@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { describe, expect, it, vi } from "vitest";
-import { loadPluginGate, loadPluginGateOutcome, type PluginGateDeps } from "../src/pluginGate";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { importPluginCli, loadPluginGate, loadPluginGateOutcome, type PluginGateDeps } from "../src/pluginGate";
 import type { PluginOutcome, ResolvedPlugin } from "@inplan/core/node";
 
 const SESSION = "ws://127.0.0.1:51234";
@@ -116,5 +119,25 @@ describe("loadPluginGateOutcome", () => {
     const out = await loadPluginGateOutcome(SESSION, { token: "jwt" }, deps());
     expect(out.reason).toBeNull();
     expect(await out.gate!.readCanonical()).toBe("live body");
+  });
+});
+
+// #119: the plugin is imported from the plugin cache (no node_modules), so it can't resolve `yjs`;
+// a bundled second copy breaks Yjs's instanceof checks across the boundary. The CLI publishes its
+// own Yjs BEFORE the import, and a plugin reading it at module load gets this process's instance.
+describe("importPluginCli shares the CLI's Yjs", () => {
+  it("publishes Yjs before the plugin module evaluates", async () => {
+    const Y = await import("yjs");
+    const dir = mkdtempSync(join(tmpdir(), "inplan-plugin-yjs-"));
+    try {
+      delete (globalThis as { __inplanYjs?: unknown }).__inplanYjs;
+      const entry = join(dir, "cli.js");
+      // Reads the global at MODULE LOAD, as the bundle's shim does.
+      writeFileSync(entry, `const Y = globalThis.__inplanYjs;\nexport const doc = Y ? new Y.Doc() : null;\nexport function gate() { return null; }\n`);
+      const mod = (await importPluginCli(entry)) as unknown as { doc: unknown };
+      expect(mod.doc).toBeInstanceOf(Y.Doc);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
