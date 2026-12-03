@@ -32,7 +32,7 @@ import {
 } from "@inplan/core/node";
 import { agentAuthorFor } from "./agentAuthor";
 import { gitProvenance } from "./provenance";
-import { authedSession, authPath, clearAuth, currentUser, liveRemoteBackend, loadAuth, remoteBackend, saveAuth, verifyCachedAccessToken, type AuthFile } from "./cliAuth";
+import { authedSession, authPath, clearAuth, currentUser, liveRemoteBackend, loadAuth, remoteBackend, revokeAndClearAuth, saveAuth, verifyCachedAccessToken, type AuthFile } from "./cliAuth";
 import { BrowserDidNotOpenError, LoginSessionExpiredError, clearPendingLogin, createLoginSession, loadPendingLogin, openInBrowser, pollLoginSession, rendezvousLogin, type PendingLogin } from "./cliLogin";
 import { resolveIdentity, setManualProfile, writeLocalProfile } from "./cliProfile";
 import { checkForUpdate, selfUpdate, UPDATE_PKG, warnIfOutdated } from "./update";
@@ -2626,10 +2626,10 @@ function doInstallSkill(args: string[]): void {
   if (!quiet) output({ status: "ok", installed });
 }
 
-/** Forget stored credentials (sign out). */
-function doLogout(): void {
-  clearAuth();
-  output({ status: "logged_out" });
+/** Revoke the current server-side session when possible, then forget stored credentials. */
+async function doLogout(): Promise<void> {
+  const { revoked } = await revokeAndClearAuth();
+  output({ status: "logged_out", revoked });
 }
 
 /**
@@ -3213,7 +3213,7 @@ export async function main(): Promise<void> {
     return;
   }
   if (cmd === "logout") {
-    doLogout();
+    await doLogout();
     return;
   }
   // Self-update over npm (inplan ships as a global npm install).
