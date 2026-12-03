@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { resolvePluginOutcome, type PluginAbsenceReason } from "@inplan/core/node";
+import * as Y from "yjs";
 
 export type { PluginAbsenceReason };
 
@@ -54,10 +55,21 @@ export interface PluginGateDeps {
   resolve: typeof resolvePluginOutcome;
   importCli: (path: string) => Promise<CliEntry>;
 }
-const defaultDeps: PluginGateDeps = {
-  resolve: resolvePluginOutcome,
-  importCli: (p) => import(pathToFileURL(p).href) as Promise<CliEntry>,
-};
+/** Publish this process's Yjs for the plugin to use instead of a bundled copy (#119). The plugin
+ *  is imported from the plugin cache, which has no node_modules, so it can't resolve `yjs` itself;
+ *  a second copy would break Yjs's constructor (instanceof) checks across this boundary and print
+ *  "Yjs was already imported". A plugin reads the global when it is imported, so this MUST run
+ *  before the import. Plugins that predate it ignore it, and a plugin falls back to its own copy
+ *  when it is absent, so neither side has to be upgraded first. */
+export function shareYjsWithPlugin(): void {
+  (globalThis as { __inplanYjs?: unknown }).__inplanYjs = Y;
+}
+/** Import a verified plugin CLI entry, with this process's Yjs published first. */
+export function importPluginCli(path: string): Promise<CliEntry> {
+  shareYjsWithPlugin();
+  return import(pathToFileURL(path).href) as Promise<CliEntry>;
+}
+const defaultDeps: PluginGateDeps = { resolve: resolvePluginOutcome, importCli: importPluginCli };
 
 export interface LoadPluginGateOptions {
   /** The user's token (from `authedSession`), or null when logged out (⇒ offline cache only). */
@@ -77,7 +89,8 @@ export type PluginGateOutcome = { gate: PluginGate; reason: null } | { gate: nul
  * explicit server denial yields `unentitled`. The plugin owns reachability — its read/apply time
  * out, and the caller falls back to the file.
  */
-export async function loadPluginGateOutcome(session: string, options: LoadPluginGateOptions, deps: PluginGateDeps = defaultDeps): Promise<PluginGateOutcome> {
+export async function loadPluginGateOutcome(session: string, options: LoadPluginGateOptions, overrides: Partial<PluginGateDeps> = {}): Promise<PluginGateOutcome> {
+  const deps: PluginGateDeps = { ...defaultDeps, ...overrides };
   try {
     const { plugin, reason } = await deps.resolve({
       apiBase: options.apiBase ?? PLUGIN_HTTP,
@@ -105,7 +118,7 @@ export async function loadPluginGateOutcome(session: string, options: LoadPlugin
  * {@link loadPluginGateOutcome} for callers that only need "gate or not" (the local-file wait path,
  * which silently runs file-backed without the plugin).
  */
-export async function loadPluginGate(session: string, options: LoadPluginGateOptions, deps: PluginGateDeps = defaultDeps): Promise<PluginGate | null> {
+export async function loadPluginGate(session: string, options: LoadPluginGateOptions, deps: Partial<PluginGateDeps> = {}): Promise<PluginGate | null> {
   try {
     return (await loadPluginGateOutcome(session, options, deps)).gate;
   } catch {
