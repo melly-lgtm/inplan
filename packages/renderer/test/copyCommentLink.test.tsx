@@ -40,6 +40,14 @@ describe("copy link to a single comment", () => {
     expect(written).toEqual(["https://inplan.ai/docs/plan.md?cmt=cmt-r"]);
   });
 
+  it("encodes comment ids in the URL", async () => {
+    const encodedDoc = DOC.replace('"id":"cmt-a"', '"id":"cmt a&b"');
+    await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt" }, "/docs/plan.md", encodedDoc);
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    fireEvent.click(screen.getByText("Copy link to this comment"));
+    expect(written).toEqual(["https://inplan.ai/docs/plan.md?cmt=cmt+a%26b"]);
+  });
+
   it("preserves other query parameters and replaces a stale value", async () => {
     await open({ shareLink: "https://inplan.ai/d?doc=9&cmt=old#top", commentLinkParam: "cmt" });
     fireEvent.click(screen.getAllByTitle("More")[0]!);
@@ -56,6 +64,7 @@ describe("copy link to a single comment", () => {
 
   it.each([
     ["a local file", "/Users/me/plan.md"],
+    ["a file URL", "file:///Users/me/plan.md"],
     ["a malformed URL", "http://[bad"],
   ])("does not offer a link for %s", async (_, shareLink) => {
     await open({ shareLink, commentLinkParam: "cmt" });
@@ -128,6 +137,7 @@ describe("copy link to a single comment", () => {
     expect(await screen.findByText("The comment this link points to no longer exists.")).toBeTruthy();
     navigate({ content: DOC, path: "/docs/plan.md", shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt", focusCommentId: "cmt-a" });
     await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+    expect(screen.queryByText("The comment this link points to no longer exists.")).toBeNull();
   });
   it("reports a dangling deep link", async () => {
     await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt", focusCommentId: "cmt-gone" });
