@@ -392,6 +392,11 @@ export interface Api {
    *  "Wait for my local agent", so the human can hand it to their local coding agent. Absent on the
    *  desktop/file-backed editor (the agent is already local). */
   localAgentCommand?: string;
+  /** Durable-save channel for hosts whose canonical saves complete asynchronously on a server.
+   *  The host calls `cb` only when durable storage covers the editor's CURRENT shared state.
+   *  While present, a canonical save shows "auto-saving…" until an ack, and an unconfirmed-save
+   *  message if none arrives in time. Absent ⇒ a resolved save() is treated as saved. */
+  onDurable?(cb: () => void): () => void;
   /** Desktop only: a newer published npm version exists (checked on launch).
    *  Web auto-updates via reload; tests omit this. */
   onUpdateAvailable?(cb: (info: { current: string; latest: string }) => void): (() => void) | void;
