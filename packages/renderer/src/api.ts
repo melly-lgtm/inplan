@@ -96,6 +96,12 @@ export interface DocPayload {
    *  host). Absent ⇒ the renderer falls back to {@link DocPayload.path}, which is already the
    *  file path on desktop, so a local document needs no host change to get a useful link. */
   shareLink?: string;
+  /** Query parameter the host resolves back to a comment when it opens {@link shareLink} (the same
+   *  contract as {@link DocPayload.focusCommentId}: the host reads it and focuses that comment).
+   *  When set and `shareLink` is an http(s) address, each comment's menu offers "copy link to this
+   *  comment" — `shareLink` with `<param>=<comment id>`. Opt-in, so a host that cannot resolve it
+   *  never gets a button that copies a link nothing consumes. Absent ⇒ no such item. */
+  commentLinkParam?: string;
   /** An agent created this document and its first draft is still to come (`model` is the name it
    *  gave). The editor shows a dismissible "may be writing the first draft" banner while the body
    *  is empty. Absent = nothing pending, which is every document a human created. */

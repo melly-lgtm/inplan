@@ -90,6 +90,22 @@ function settleWithin(ready: Promise<void> | undefined, ms: number): Promise<boo
 const ZOOM_MIN = 0.6;
 const ZOOM_MAX = 1.8;
 
+/** The address of ONE comment: the document's share link with the host's comment parameter set.
+ *  "" when the host did not opt in, or the document has no http(s) address to extend (a desktop
+ *  file path), so the menu offers nothing rather than a link nothing resolves. Any existing query
+ *  and hash are kept; the parameter replaces a stale value of its own. */
+function commentLinkFor(docLink: string, param: string, id: string): string {
+  if (!param.trim() || !docLink) return "";
+  try {
+    const u = new URL(docLink);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return "";
+    u.searchParams.set(param, id);
+    return u.toString();
+  } catch {
+    return "";
+  }
+}
+
 function anchoredText(body: string, id: string): string | null {
   const m = new RegExp(`\\[([^\\]]*)\\]\\(#${id}\\)`).exec(body);
   return m ? m[1]! : null;
@@ -432,6 +448,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   const commentRangeRef = useRef<Range | null>(null); // the selection range being commented on (kept highlighted while composing)
   const docPathRef = useRef<string>(""); // current doc's locator path, for resolving relative links
   const docLinkRef = useRef<string>(""); // shareable address for this doc (host-supplied, else the path)
+  const commentLinkParamRef = useRef<string>(""); // query param the host resolves to a comment ("" = no per-comment links)
   const railRef = useRef<HTMLElement>(null);
   const overlayComments = panes === 1 && commentOverlay;
   useEffect(() => {
@@ -454,6 +471,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   // have committed. State (not a ref): setting it must itself trigger the focus effect below, so
   // an in-window navigation (which doesn't flip `loaded`) still re-fires it.
   const [pendingFocusCommentId, setPendingFocusCommentId] = useState<string | null>(null);
+  const missingFocusCommentId = useRef<string | null>(null);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const history = useRef<ParsedDocument[]>([]); // undo stack of doc snapshots
   const future = useRef<ParsedDocument[]>([]); // redo stack
@@ -538,13 +556,14 @@ export function App(props: EditorProps = {}): JSX.Element {
     // has synced — bounded — rather than mounting the editor on a blank page that fills in later.
     const bindingReady = settleWithin(hostApi().binding?.ready, BINDING_READY_TIMEOUT_MS);
     Promise.all([hostApi().load(), bindingReady])
-      .then(([{ content, path, readOnly: ro, focusCommentId, shareLink, draftPending }, synced]) => {
+      .then(([{ content, path, readOnly: ro, focusCommentId, shareLink, commentLinkParam, draftPending }, synced]) => {
         if (cancelled || docGenRef.current !== loadGen) return; // unmounted, or a navigation already installed a newer document
         docPathRef.current = path;
         humanTouchedComments.current = new Set(); // ownership of comments is per document
         // Host-supplied address if there is one, else the path — which on desktop IS the file.
         // Blank counts as absent: a normalized-empty column must not hide a usable path.
         docLinkRef.current = shareLink?.trim() ? shareLink : path;
+        commentLinkParamRef.current = commentLinkParam?.trim() ?? "";
         setReadOnly(!!ro);
         setPendingFocusCommentId(focusCommentId ?? null);
         if (externalAdoptedRef.current === adoptedAtStart) {
@@ -584,7 +603,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     // in flight would let the generation guard drop a WON settlement's accepted content (the
     // row is already terminal; it would never resurface). The flush effect below runs it once
     // the settle completes.
-    const processNavigated = ({ content, path, readOnly: ro, focusCommentId, shareLink, draftPending }: { content: string; path: string; readOnly?: boolean; focusCommentId?: string; shareLink?: string; draftPending?: { model: string } }): void => {
+    const processNavigated = ({ content, path, readOnly: ro, focusCommentId, shareLink, commentLinkParam, draftPending }: { content: string; path: string; readOnly?: boolean; focusCommentId?: string; shareLink?: string; commentLinkParam?: string; draftPending?: { model: string } }): void => {
       // Undo/redo is per-doc: stash the leaving doc's stacks so returning restores them, and load
       // the destination's own (empty on first visit). Per-doc still holds — an undo can never pull
       // another doc's content — but the history now survives navigation instead of being dropped.
@@ -593,6 +612,7 @@ export function App(props: EditorProps = {}): JSX.Element {
       // The link belongs to the document that just arrived, not the one this mount loaded first:
       // leaving the old value here copied the PREVIOUS document's address after every navigation.
       docLinkRef.current = shareLink?.trim() ? shareLink : path;
+      commentLinkParamRef.current = commentLinkParam?.trim() ?? "";
       // A navigation installs a document, so the loading screen comes down for it. This mount's
       // own load may have been overtaken by it (and then returns without doing so), or may never
       // come back at all.
@@ -2127,8 +2147,19 @@ export function App(props: EditorProps = {}): JSX.Element {
     if (!loaded || !pendingFocusCommentId) return;
     const id = pendingFocusCommentId;
     const c = doc.comments.find((x) => x.id === id);
-    const rootId = c?.parentId ?? id;
+    if (!c) {
+      if (missingFocusCommentId.current !== id) {
+        missingFocusCommentId.current = id;
+        setStatus(t("msg.commentLinkGone"));
+      }
+      // Keep the id pending: comments can arrive shortly after the document body (for example
+      // through a collab hydration/update). The effect will retry when doc.comments changes.
+      return;
+    }
+    missingFocusCommentId.current = null;
+    const rootId = c.parentId ?? id;
     if (!visible.some((o) => o.thread.root.id === rootId)) setShowResolvedOrphaned(true);
+    setStatus("");
     if (panes === 1) setCommentOverlay(true);
     if (panes === 2 && rightTab !== "comments") setRightTab("comments");
     const raf = requestAnimationFrame(() => {
@@ -2136,7 +2167,7 @@ export function App(props: EditorProps = {}): JSX.Element {
       setPendingFocusCommentId(null);
     });
     return () => cancelAnimationFrame(raf);
-  }, [loaded, pendingFocusCommentId, focusComment, doc.comments, visible, panes, rightTab]);
+  }, [loaded, pendingFocusCommentId, focusComment, doc.comments, visible, panes, rightTab, t]);
   // Reveal-toggle tooltip: only name the categories that actually have hidden comments
   // (the button itself is hidden when both counts are 0 — nothing to reveal).
   const revealTip =
@@ -2778,7 +2809,9 @@ export function App(props: EditorProps = {}): JSX.Element {
                   onEdit={(id, text) => apply(editCommentText(docRef.current, id, text), { type: "comment_modified", payload: { id } })}
                   onDelete={(id) => apply(deleteComment(docRef.current, id), { type: "comment_deleted", payload: { id } })}
                   docLink={() => docLinkRef.current}
+                  commentLink={(id) => commentLinkFor(docLinkRef.current, commentLinkParamRef.current, id)}
                   onCopyOutcome={(ok) => setStatus(t(ok ? "msg.copyDocLinkDone" : "msg.copyDocLinkFailed"))}
+                  onCopyCommentOutcome={(ok) => setStatus(t(ok ? "msg.copyCommentLinkDone" : "msg.copyCommentLinkFailed"))}
                 />
               </Fragment>
             ))}
@@ -3508,9 +3541,12 @@ function ThreadCard(props: {
   /** Read at click time, not render time: the link lives in a ref that navigation mutates, so a
    *  captured value could belong to the document the reader just left. */
   docLink: () => string;
+  /** The link to one comment ("" when the host offers none), read at click time like `docLink`. */
+  commentLink: (id: string) => string;
   /** Report the copy's outcome on the status line (the menu closes on click, so its own label
    *  cannot carry the result). */
   onCopyOutcome: (ok: boolean) => void;
+  onCopyCommentOutcome: (ok: boolean) => void;
 }): JSX.Element {
   const { thread, body, disabled, orphaned } = props;
   const t = useT();
@@ -3597,6 +3633,18 @@ function ThreadCard(props: {
                       }}
                     >
                       {t("thread.copyDocLink")}
+                    </button>
+                  )}
+                  {props.commentLink(c.id) !== "" && (
+                    <button
+                      onClick={() => {
+                        const write = navigator.clipboard?.writeText?.(props.commentLink(c.id));
+                        if (write) void write.then(() => props.onCopyCommentOutcome(true), () => props.onCopyCommentOutcome(false));
+                        else props.onCopyCommentOutcome(false);
+                        setMenuOpenId(null);
+                      }}
+                    >
+                      {t("thread.copyCommentLink")}
                     </button>
                   )}
                   <button
