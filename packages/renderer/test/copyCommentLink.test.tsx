@@ -132,6 +132,17 @@ describe("copy link to a single comment", () => {
     await waitFor(() => expect(document.body.textContent).toContain("Copying the comment link failed"));
   });
 
+  it.each([
+    ["no clipboard API", undefined],
+    ["clipboard without writeText", {}],
+  ])("reports failure when there is %s", async (_, clipboard) => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+    await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt" });
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    fireEvent.click(screen.getByText("Copy link to this comment"));
+    await waitFor(() => expect(document.body.textContent).toContain("Copying the comment link failed"));
+  });
+
   it("retries a deep link when the comment arrives later", async () => {
     const { navigate } = await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt", focusCommentId: "cmt-a" }, "/docs/plan.md", "# Plan\n\nBody text.\n");
     expect(await screen.findByText("The comment this link points to no longer exists.")).toBeTruthy();

@@ -471,6 +471,7 @@ export function App(props: EditorProps = {}): JSX.Element {
   // have committed. State (not a ref): setting it must itself trigger the focus effect below, so
   // an in-window navigation (which doesn't flip `loaded`) still re-fires it.
   const [pendingFocusCommentId, setPendingFocusCommentId] = useState<string | null>(null);
+  const missingFocusCommentId = useRef<string | null>(null);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const history = useRef<ParsedDocument[]>([]); // undo stack of doc snapshots
   const future = useRef<ParsedDocument[]>([]); // redo stack
@@ -2147,11 +2148,15 @@ export function App(props: EditorProps = {}): JSX.Element {
     const id = pendingFocusCommentId;
     const c = doc.comments.find((x) => x.id === id);
     if (!c) {
-      setStatus(t("msg.commentLinkGone"));
+      if (missingFocusCommentId.current !== id) {
+        missingFocusCommentId.current = id;
+        setStatus(t("msg.commentLinkGone"));
+      }
       // Keep the id pending: comments can arrive shortly after the document body (for example
       // through a collab hydration/update). The effect will retry when doc.comments changes.
       return;
     }
+    missingFocusCommentId.current = null;
     const rootId = c.parentId ?? id;
     if (!visible.some((o) => o.thread.root.id === rootId)) setShowResolvedOrphaned(true);
     setStatus("");
