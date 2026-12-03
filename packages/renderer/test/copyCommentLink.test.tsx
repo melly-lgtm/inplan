@@ -10,19 +10,25 @@ const DOC = '# Plan\n\nBody text.\n\n<!--inplan v1\n[' +
   '{"id":"cmt-a","anchor":"doc","text":"hello","author":"m","date":"2026-01-01T00:00:00Z","resolved":false},' +
   '{"id":"cmt-r","parentId":"cmt-a","anchor":"doc","text":"a reply","author":"m","date":"2026-01-02T00:00:00Z","resolved":false}]\n-->\n';
 let written: string[];
+const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 
 beforeEach(() => {
   written = [];
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (s: string) => { written.push(s); return Promise.resolve(); } } });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => {
+  cleanup();
+  if (clipboardDescriptor) Object.defineProperty(navigator, "clipboard", clipboardDescriptor);
+  else delete (navigator as { clipboard?: unknown }).clipboard;
+  vi.restoreAllMocks();
+});
 
-async function open(extra: Partial<DocPayload>, path = "/docs/plan.md"): Promise<{ navigate: (payload: DocPayload) => void }> {
-  const session = createMemoryApi({ content: DOC, path });
+async function open(extra: Partial<DocPayload>, path = "/docs/plan.md", content = DOC): Promise<{ navigate: (payload: DocPayload) => void }> {
+  const session = createMemoryApi({ content, path });
   let navigated: ((payload: DocPayload) => void) | undefined;
   setHostApi({ ...session.api, load: async () => ({ ...(await session.api.load()), ...extra }), onNavigated: (cb) => { navigated = cb; return () => { navigated = undefined; }; } });
   render(<App />);
-  await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
+  if (content.includes('"text":"hello"')) await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
   return { navigate: (payload) => navigated?.(payload) };
 }
 
@@ -94,12 +100,34 @@ describe("copy link to a single comment", () => {
     expect(screen.queryByText("Copy link to this comment")).toBeNull();
   });
 
+  it("reports a document-link clipboard failure with document-specific status", async () => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")) } });
+    await open({ shareLink: "https://inplan.ai/docs/plan.md" });
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    fireEvent.click(screen.getByText("Copy link to document"));
+    await waitFor(() => expect(document.body.textContent).toContain("Copying the link failed"));
+    expect(document.body.textContent).not.toContain("Copying the comment link failed");
+  });
+
+  it("confirms a successful document-link copy", async () => {
+    await open({ shareLink: "https://inplan.ai/docs/plan.md" });
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    fireEvent.click(screen.getByText("Copy link to document"));
+    await waitFor(() => expect(document.body.textContent).toContain("Link copied to the clipboard."));
+  });
   it("reports a comment-link clipboard failure", async () => {
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("denied")) } });
     await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt" });
     fireEvent.click(screen.getAllByTitle("More")[0]!);
     fireEvent.click(screen.getByText("Copy link to this comment"));
     await waitFor(() => expect(document.body.textContent).toContain("Copying the comment link failed"));
+  });
+
+  it("retries a deep link when the comment arrives later", async () => {
+    const { navigate } = await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt", focusCommentId: "cmt-a" }, "/docs/plan.md", "# Plan\n\nBody text.\n");
+    expect(await screen.findByText("The comment this link points to no longer exists.")).toBeTruthy();
+    navigate({ content: DOC, path: "/docs/plan.md", shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt", focusCommentId: "cmt-a" });
+    await waitFor(() => expect(screen.getByText("hello")).toBeTruthy());
   });
   it("reports a dangling deep link", async () => {
     await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "cmt", focusCommentId: "cmt-gone" });
