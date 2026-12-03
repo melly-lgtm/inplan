@@ -386,6 +386,8 @@ export interface Api {
    *  "Wait for my local agent", so the human can hand it to their local coding agent. Absent on the
    *  desktop/file-backed editor (the agent is already local). */
   localAgentCommand?: string;
+  /** Called when the collab server confirms the current shared document is durably persisted. */
+  onDurable?(cb: () => void): () => void;
   /** Desktop only: a newer published npm version exists (checked on launch).
    *  Web auto-updates via reload; tests omit this. */
   onUpdateAvailable?(cb: (info: { current: string; latest: string }) => void): (() => void) | void;

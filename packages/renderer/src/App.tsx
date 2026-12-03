@@ -1135,6 +1135,14 @@ export function App(props: EditorProps = {}): JSX.Element {
     };
   }, [doc, dirty, loaded, cadence]);
 
+  // A collaboration update is only "saved" after the server's post-persist acknowledgement. The
+  // provider's unsynced counter ends at websocket delivery, which is not durable storage.
+  useEffect(() => {
+    const onDurable = hostApi().onDurable;
+    if (!loaded || !onDurable) return;
+    return onDurable(() => setStatus("saved"));
+  }, [loaded]);
+
   // Keep main informed of unsaved state so window-close can prompt Save/Don't Save.
   useEffect(() => {
     if (loaded) void hostApi().reportState(dirty, serialize(docRef.current));
