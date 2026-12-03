@@ -57,6 +57,11 @@ describe("copy link to a single comment", () => {
     expect(screen.queryByText("Copy link to this comment")).toBeNull();
   });
 
+  it("does not offer a link for a whitespace-only parameter", async () => {
+    await open({ shareLink: "https://inplan.ai/docs/plan.md", commentLinkParam: "   " });
+    fireEvent.click(screen.getAllByTitle("More")[0]!);
+    expect(screen.queryByText("Copy link to this comment")).toBeNull();
+  });
   it("uses the new host link and parameter after navigation", async () => {
     const { navigate } = await open({ shareLink: "https://inplan.ai/old", commentLinkParam: "old" });
     navigate({ content: DOC, path: "/new", shareLink: "https://inplan.ai/new", commentLinkParam: "new" });

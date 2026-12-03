@@ -95,7 +95,7 @@ const ZOOM_MAX = 1.8;
  *  file path), so the menu offers nothing rather than a link nothing resolves. Any existing query
  *  and hash are kept; the parameter replaces a stale value of its own. */
 function commentLinkFor(docLink: string, param: string, id: string): string {
-  if (!param || !docLink) return "";
+  if (!param.trim() || !docLink) return "";
   try {
     const u = new URL(docLink);
     if (u.protocol !== "https:" && u.protocol !== "http:") return "";
@@ -2146,10 +2146,13 @@ export function App(props: EditorProps = {}): JSX.Element {
     if (!loaded || !pendingFocusCommentId) return;
     const id = pendingFocusCommentId;
     const c = doc.comments.find((x) => x.id === id);
-    const rootId = c?.parentId ?? id;
-    // A link outlives its comment (deleted, or the thread re-IDed by a paste): open the document
-    // and say so, rather than landing at the top as though the link had worked.
-    if (!c) setStatus(t("msg.commentLinkGone"));
+    if (!c) {
+      setStatus(t("msg.commentLinkGone"));
+      // Keep the id pending: comments can arrive shortly after the document body (for example
+      // through a collab hydration/update). The effect will retry when doc.comments changes.
+      return;
+    }
+    const rootId = c.parentId ?? id;
     if (!visible.some((o) => o.thread.root.id === rootId)) setShowResolvedOrphaned(true);
     if (panes === 1) setCommentOverlay(true);
     if (panes === 2 && rightTab !== "comments") setRightTab("comments");
