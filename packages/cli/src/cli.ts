@@ -42,7 +42,7 @@ import { evaluateAgentEdit } from "./gate";
 import { addComment, AddCommentError } from "./commentAdd";
 import { docPaths, sidecarRoot, type DocPaths } from "./paths";
 import { loadPluginGate, loadPluginGateOutcome, resolveHubUrl, type PluginAbsenceReason, type PluginGate } from "./pluginGate";
-import { demoteSource, shouldHydrateWorkFile, pendingRequiresReplay, postTurnAction, trackGateDegradations, type WaitOutcome } from "./liveSync";
+import { demoteSource, recoverRefusedCopy, shouldHydrateWorkFile, pendingRequiresReplay, postTurnAction, trackGateDegradations, type WaitOutcome } from "./liveSync";
 import { RemoteDocState, isDecidedProposalCorpse, utf8Bytes } from "./remoteDocState";
 import { announcePresence, presenceTokenResolver } from "./presence";
 import { awaitReopen, onceAtATime, wakePredicate, waitForActions } from "./wait";
@@ -1925,15 +1925,7 @@ async function runRemote(cmd: string, docId: string, explicitCursor: number | nu
         // A refused working copy must not stay in place: attaching validates it, so it would refuse
         // every later run too, locking the agent out exactly when the doc needs it (#118). Keep the
         // refused text beside the copy, refresh the copy from the hub, and say where both are.
-        onIntegrityRefused: async () => {
-          const fresh = await gate.readCanonical(); // unreachable hub ⇒ throw ⇒ copy left untouched
-          const refusedCopy = rds.replaceRefusedCopy(fresh);
-          return {
-            workFile,
-            ...(refusedCopy ? { refusedCopy } : {}),
-            message: `The working copy was refreshed from the latest canonical${refusedCopy ? `; the refused text is at ${refusedCopy}` : ""}. Re-apply your edit to ${workFile} and re-run.`,
-          };
-        },
+        onIntegrityRefused: () => recoverRefusedCopy(gate, rds),
         ...(onSaveLocallyGate ? { onSaveLocally: onSaveLocallyGate } : {}),
       },
       explicitCursor,

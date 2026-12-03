@@ -6,12 +6,12 @@
 // actual decision (the cloud row's terminal state), never silently vanish.
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hashBody } from "@inplan/core/node";
 import { RemoteDocState, isDecidedProposalCorpse, utf8Bytes } from "../src/remoteDocState";
-import { shouldHydrateWorkFile } from "../src/liveSync";
+import { recoverRefusedCopy, shouldHydrateWorkFile } from "../src/liveSync";
 
 let dir: string;
 let s: RemoteDocState;
@@ -262,8 +262,8 @@ describe("replaceRefusedCopy", () => {
 
     const kept = s.replaceRefusedCopy("fresh canonical");
 
-    expect(kept).toBe(s.refusedPath);
-    expect(readFileSync(s.refusedPath, "utf8")).toBe("stale, broken copy");
+    expect(kept).toBe(s.refusedPathFor("stale, broken copy"));
+    expect(readFileSync(kept!, "utf8")).toBe("stale, broken copy");
     expect(s.readWorkFile()).toBe("fresh canonical");
     expect(s.replayPending()).toBe(false); // the replay it held is exactly the refused text
     expect(shouldHydrateWorkFile(s.hydrateInput())).toBe(true); // next attach refreshes normally
@@ -271,7 +271,59 @@ describe("replaceRefusedCopy", () => {
 
   it("with no copy on disk, seeds the copy and keeps nothing", () => {
     expect(s.replaceRefusedCopy("fresh canonical")).toBeNull();
-    expect(existsSync(s.refusedPath)).toBe(false);
+    expect(readdirSync(join(dir, "remote")).filter((f) => f.includes(".refused"))).toEqual([]);
     expect(s.readWorkFile()).toBe("fresh canonical");
+  });
+
+  it("a second, different refusal keeps BOTH texts; the same text refused twice keeps one file", () => {
+    s.writeWorkFile("first bad copy");
+    const a = s.replaceRefusedCopy("canonical 1");
+    s.writeWorkFile("second bad copy");
+    const b = s.replaceRefusedCopy("canonical 2");
+    s.writeWorkFile("second bad copy");
+    const c = s.replaceRefusedCopy("canonical 3");
+
+    expect(a).not.toBe(b);
+    expect(c).toBe(b);
+    expect(readFileSync(a!, "utf8")).toBe("first bad copy");
+    expect(readFileSync(b!, "utf8")).toBe("second bad copy");
+    expect(readdirSync(join(dir, "remote")).filter((f) => f.includes(".refused"))).toHaveLength(2);
+  });
+
+  it("leaves a pending proposal record alone — it tracks a proposal already in the cloud", () => {
+    const parked = s.parkProposal("proposed text");
+    s.writeWorkFile("bad copy");
+    s.replaceRefusedCopy("fresh canonical");
+    expect(s.pendingProposal()).toEqual(parked);
+    expect(s.proposedText()).toBe("proposed text");
+  });
+});
+
+describe("recoverRefusedCopy (the live-collab integrity_error hook)", () => {
+  it("replaces the copy with the hub canonical and reports both paths", async () => {
+    s.writeWorkFile("bad copy");
+    const r = await recoverRefusedCopy({ readCanonical: async () => "CLEAN" }, s);
+    expect(s.readWorkFile()).toBe("CLEAN");
+    const kept = s.refusedPathFor("bad copy");
+    expect(readFileSync(kept, "utf8")).toBe("bad copy");
+    expect(r).toEqual({ workFile: s.workFile, refusedCopy: kept, message: expect.stringContaining(`the refused text is at ${kept}`) });
+    expect(r.message).toContain(`Re-apply your edit to ${s.workFile}`);
+  });
+
+  it("an unreachable hub rejects BEFORE anything on disk changes", async () => {
+    s.writeWorkFile("bad copy");
+    s.recordSynced("older");
+    s.markReplayPending();
+    await expect(recoverRefusedCopy({ readCanonical: async () => Promise.reject(new Error("hub down")) }, s)).rejects.toThrow("hub down");
+    expect(s.readWorkFile()).toBe("bad copy");
+    expect(s.replayPending()).toBe(true);
+    expect(existsSync(s.refusedPathFor("bad copy"))).toBe(false);
+  });
+
+  it("with no copy on disk: no refusedCopy key and no kept-text clause", async () => {
+    const r = await recoverRefusedCopy({ readCanonical: async () => "CLEAN" }, s);
+    expect(r).not.toHaveProperty("refusedCopy");
+    expect(r.message).not.toContain("refused text is at");
+    expect(s.readWorkFile()).toBe("CLEAN");
   });
 });

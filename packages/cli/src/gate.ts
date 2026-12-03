@@ -29,6 +29,13 @@ export interface AgentEditEvaluation {
   changed: boolean;
 }
 
+/** Identity of an integrity error across two versions of a document. The WHOLE error — code,
+ *  comment and message — so only an identical error counts as inherited: an edit that makes an
+ *  existing error worse (a third anchor link where the canonical already had two) changes the
+ *  message and is refused as new. The flip side is deliberate: a partial repair (three links down
+ *  to two) is refused too, since it still leaves the document corrupt; a full repair passes. */
+const integrityKey = (e: IntegrityError): string => `${e.code}\u0000${e.commentId ?? ""}\u0000${e.message}`;
+
 /**
  * Evaluate an agent's edit before accepting it as canonical:
  *  - newly orphaned span comments (anchor link removed) require confirmation;
@@ -69,10 +76,6 @@ export interface AgentEditEvaluation {
  * shape for ancestry would fall for exactly that. Current only fills in ids canonical never had —
  * genuinely new comments added in this same edit.
  */
-/** Identity of an integrity error across two versions of a document: the failing comment when
- *  there is one (its message can carry counts that legitimately differ), else the message. */
-const integrityKey = (e: IntegrityError): string => `${e.code}\u0000${e.commentId ?? e.message}`;
-
 export function evaluateAgentEdit(
   canonicalText: string,
   currentText: string,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { parse, serialize } from "@inplan/core";
+import { checkIntegrity, parse, serialize } from "@inplan/core";
 import { describe, expect, it } from "vitest";
 import { evaluateAgentEdit } from "../src/gate";
 
@@ -60,6 +60,38 @@ describe("evaluateAgentEdit", () => {
       const ev = evaluateAgentEdit(canonicalText, doubled, new Set());
       expect(ev.integrityOk).toBe(false);
       expect(ev.integrityErrors.map((e) => e.code)).toEqual(["span_duplicate_link"]);
+    });
+
+    it("refuses an edit that makes an inherited error worse (a third link to a doubled span)", () => {
+      const tripled = doubled.replace("Use ", "Use [more](#cmt-abc123) ");
+      const ev = evaluateAgentEdit(doubled, tripled, new Set());
+      expect(ev.integrityOk).toBe(false);
+      expect(ev.integrityErrors).toEqual([expect.objectContaining({ code: "span_duplicate_link", commentId: "cmt-abc123", message: expect.stringContaining("3 anchor links") })]);
+    });
+
+    it("accepts the edit that repairs the inherited error", () => {
+      const ev = evaluateAgentEdit(doubled, canonicalText, new Set());
+      expect(ev.integrityOk).toBe(true);
+    });
+
+    it("an inherited missing_parent does not interfere with confirming a removal and its replies", () => {
+      const orphan = { id: "cmt-orp111", parentId: "cmt-gone11", author: "a", date: "d", resolved: false, text: "orphan" };
+      const reply = { id: "cmt-rep111", parentId: "cmt-abc123", author: "a", date: "d", resolved: false, text: "reply" };
+      const base = serialize({ body: "Use [Postgres](#cmt-abc123).", comments: [comment, reply, orphan] });
+      const edited = serialize({ body: "Use SQLite.", comments: [comment, reply, orphan] });
+      expect(checkIntegrity(parse(base)).errors).toContainEqual(expect.objectContaining({ code: "missing_parent", commentId: "cmt-orp111" })); // really inherited
+
+      // Confirming the span AND its reply removes both; the orphan's inherited error is not the edit's.
+      const all = evaluateAgentEdit(base, edited, new Set(["cmt-abc123", "cmt-rep111"]));
+      expect(all.removedIds.sort()).toEqual(["cmt-abc123", "cmt-rep111"]);
+      expect(all.unconfirmed).toEqual([]);
+      expect(all.integrityOk).toBe(true);
+
+      // Confirming only the span still names the reply for confirmation — the inherited orphan
+      // neither hides it nor turns into a hard error.
+      const partial = evaluateAgentEdit(base, edited, new Set(["cmt-abc123"]));
+      expect(partial.unconfirmed.map((c) => c.id)).toEqual(["cmt-rep111"]);
+      expect(partial.integrityOk).toBe(true);
     });
 
     it("refuses new corruption alongside inherited corruption, reporting only the new", () => {

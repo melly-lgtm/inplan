@@ -60,10 +60,14 @@ describe("waitCycle integrity refusal", () => {
     expect(exit).toHaveBeenCalledWith(2);
   });
 
-  it("still reports the refusal when the replacement fails (hub unreachable)", async () => {
-    const { result } = await refuse({ onIntegrityRefused: async () => Promise.reject(new Error("hub down")) });
+  it("still reports the refusal, intact, when the replacement fails (hub unreachable)", async () => {
+    const hook = vi.fn(async () => Promise.reject(new Error("hub down")));
+    const { result } = await refuse({ onIntegrityRefused: hook });
+    expect(hook).toHaveBeenCalledOnce();
     expect(result.status).toBe("integrity_error");
+    expect(result.errors.map((e: { code: string }) => e.code)).toEqual(["span_duplicate_link"]);
     expect(result.refusedCopy).toBeUndefined();
+    expect(result.message).toBeUndefined();
     expect(exit).toHaveBeenCalledWith(2);
   });
 
