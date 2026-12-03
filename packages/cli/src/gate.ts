@@ -42,7 +42,10 @@ const integrityKey = (e: IntegrityError): string => `${e.code}\u0000${e.commentI
  *  - on confirmation those comment objects — and any of their replies that are
  *    ALSO explicitly confirmed, transitively — are removed from the document;
  *  - any *structural* corruption (dangling links, duplicate/malformed ids,
- *    a reply with a link, a missing parent) is a hard error.
+ *    a reply with a link, a missing parent) that the edit INTRODUCES is a hard
+ *    error. Corruption already in the canonical (identical per `integrityKey`)
+ *    is not the agent's doing, and refusing it would lock every edit out until
+ *    a human repaired it (#118).
  *
  * `span_missing_link` is deliberately excluded from the hard-error set because
  * it is the orphaned-comment condition the confirm gate already handles.
