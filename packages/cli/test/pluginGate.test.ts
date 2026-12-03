@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { describe, expect, it, vi } from "vitest";
-import { loadPluginGate, loadPluginGateOutcome, type PluginGateDeps } from "../src/pluginGate";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { importPluginCli, loadPluginGate, loadPluginGateOutcome, type PluginGateDeps } from "../src/pluginGate";
 import type { PluginOutcome, ResolvedPlugin } from "@inplan/core/node";
 
 const SESSION = "ws://127.0.0.1:51234";
@@ -116,5 +119,47 @@ describe("loadPluginGateOutcome", () => {
     const out = await loadPluginGateOutcome(SESSION, { token: "jwt" }, deps());
     expect(out.reason).toBeNull();
     expect(await out.gate!.readCanonical()).toBe("live body");
+  });
+});
+
+// #119: the plugin is imported from the plugin cache (no node_modules), so it can't resolve `yjs`;
+// a bundled second copy breaks Yjs's instanceof checks across the boundary. The CLI publishes its
+// own Yjs BEFORE the import, and a plugin reading it at module load gets this process's instance.
+describe("importPluginCli shares the CLI's Yjs", () => {
+  const g = globalThis as { __inplanYjs?: unknown };
+  let saved: { had: boolean; value: unknown };
+  let dir = "";
+  beforeEach(() => {
+    saved = { had: "__inplanYjs" in g, value: g.__inplanYjs };
+    expect(saved.had).toBe(false); // surface a leak from elsewhere instead of hiding it
+    dir = mkdtempSync(join(tmpdir(), "inplan-plugin-yjs-"));
+  });
+  afterEach(() => {
+    if (saved.had) g.__inplanYjs = saved.value;
+    else delete g.__inplanYjs;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A plugin CLI entry that reads the global at MODULE LOAD, as the bundle's shim does. Unique
+   *  per call: ESM caches modules by URL. */
+  const pluginEntry = (name: string): string => {
+    const entry = join(dir, `${name}.js`);
+    writeFileSync(entry, `const Y = globalThis.__inplanYjs;\nexport const doc = Y ? new Y.Doc() : null;\nexport function gate() { return { doc, readCanonical: async () => "", applyRevision: async () => {} }; }\n`);
+    return entry;
+  };
+
+  it("publishes Yjs before the plugin module evaluates", async () => {
+    const Y = await import("yjs");
+    const mod = (await importPluginCli(pluginEntry("direct"))) as unknown as { doc: unknown };
+    expect(mod.doc).toBeInstanceOf(Y.Doc);
+  });
+
+  it("is what loadPluginGateOutcome imports with by default", async () => {
+    const Y = await import("yjs");
+    const entry = pluginEntry("default-deps");
+    const resolve = vi.fn(async () => ({ plugin: { entries: { cli: "cli.js" }, files: { "cli.js": entry } }, reason: null }) as unknown as PluginOutcome);
+    // No importCli dep: the production default must be the one that shares Yjs.
+    const { gate } = await loadPluginGateOutcome("session", { token: null, cacheDir: dir }, { resolve });
+    expect((gate as unknown as { doc: unknown }).doc).toBeInstanceOf(Y.Doc);
   });
 });
