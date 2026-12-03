@@ -91,6 +91,24 @@ export function clearAuth(): void {
   if (existsSync(path)) rmSync(path, { force: true });
 }
 
+/** Revoke this CLI session at GoTrue without affecting other sessions, then forget it locally.
+ * Local removal is unconditional: offline logout must still remove the credential from disk. */
+export async function revokeAndClearAuth(): Promise<{ revoked: boolean }> {
+  const auth = loadAuth();
+  let revoked = false;
+  if (auth) {
+    try {
+      const db = newClient(auth);
+      const { error } = await db.auth.signOut({ scope: "local" });
+      revoked = !error;
+    } catch {
+      // Best effort: the local credential is cleared below even when the service is unavailable.
+    }
+  }
+  clearAuth();
+  return { revoked };
+}
+
 /** An authenticated client + the refreshed session for the logged-in user. */
 export interface AuthedSession {
   db: SupabaseClient;

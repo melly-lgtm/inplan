@@ -3,12 +3,19 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { authPath, clearAuth, loadAuth, saveAuth } from "../src/cliAuth";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authPath, clearAuth, loadAuth, revokeAndClearAuth, saveAuth } from "../src/cliAuth";
+
+const signOut = vi.fn(async () => ({ error: null }));
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: vi.fn(() => ({ auth: { signOut } })),
+}));
 
 let home: string;
 
 beforeEach(() => {
+  signOut.mockReset();
+  signOut.mockResolvedValue({ error: null });
   home = mkdtempSync(join(tmpdir(), "inplan-auth-"));
   process.env.INPLAN_HOME = home;
 });
@@ -35,6 +42,25 @@ describe("cliAuth", () => {
     const auth = { url: "https://x.supabase.co", anonKey: "anon-123", refreshToken: "r", email: "diane@example.com" };
     saveAuth(auth);
     expect(loadAuth()).toEqual(auth);
+  });
+
+  it("revokes only the local server session before clearing credentials", async () => {
+    saveAuth({ url: "https://x.supabase.co", anonKey: "anon", refreshToken: "refresh" });
+    await expect(revokeAndClearAuth()).resolves.toEqual({ revoked: true });
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(loadAuth()).toBeNull();
+  });
+
+  it("clears credentials when server revocation is inconclusive", async () => {
+    signOut.mockRejectedValueOnce(new Error("offline"));
+    saveAuth({ url: "https://x.supabase.co", anonKey: "anon", refreshToken: "refresh" });
+    await expect(revokeAndClearAuth()).resolves.toEqual({ revoked: false });
+    expect(loadAuth()).toBeNull();
+  });
+
+  it("does not call the server when already logged out", async () => {
+    await expect(revokeAndClearAuth()).resolves.toEqual({ revoked: false });
+    expect(signOut).not.toHaveBeenCalled();
   });
 
   it("clearAuth signs out (removes the file)", () => {
