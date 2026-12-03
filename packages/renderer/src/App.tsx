@@ -70,6 +70,10 @@ const IMAGE_EXT_BY_MIME: Record<string, string> = {
  *  the old behaviour, now the worst case instead of the only one. Never wait forever: a sync that
  *  never comes must not hold the document hostage. */
 const BINDING_READY_TIMEOUT_MS = 10_000;
+/** How long a canonical save on a durable-ack host may wait for the server's persistence ack
+ *  before the status bar says the save is unconfirmed. Covers the server's persist debounce
+ *  (up to ~10s) plus a reconnect; a late ack still settles the status to "saved". */
+const DURABLE_ACK_TIMEOUT_MS = 30_000;
 
 /** Resolves when `ready` settles or after `ms`, whichever is first: true only when `ready` itself
  *  resolved (the binding holds the real content), false for no binding, a failed sync or a timeout. */
@@ -455,6 +459,30 @@ export function App(props: EditorProps = {}): JSX.Element {
   // an in-window navigation (which doesn't flip `loaded`) still re-fires it.
   const [pendingFocusCommentId, setPendingFocusCommentId] = useState<string | null>(null);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Durable-save tracking for hosts that confirm server persistence (`onDurable`): whether the
+  // current content has been acknowledged, whether a canonical save is waiting on that ack, and
+  // the timer that surfaces an unconfirmed save instead of leaving "saving" up forever.
+  const durableAckedRef = useRef(false);
+  const durablePendingRef = useRef(false);
+  const durableTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** After a canonical save on a durable-ack host, show "saving" until the ack (or "saved" at once
+   *  if the current content was already acknowledged); after DURABLE_ACK_TIMEOUT_MS without one,
+   *  say the save is unconfirmed. Returns false when the host has no ack channel. */
+  const awaitDurable = useCallback((): boolean => {
+    if (!hostApi().onDurable) return false;
+    if (durableTimer.current) clearTimeout(durableTimer.current);
+    if (durableAckedRef.current) {
+      durablePendingRef.current = false;
+      setStatus(t("msg.saved"));
+      return true;
+    }
+    durablePendingRef.current = true;
+    setStatus(t("msg.autosaving"));
+    durableTimer.current = setTimeout(() => {
+      if (durablePendingRef.current) setStatus(t("msg.saveUnconfirmed"));
+    }, DURABLE_ACK_TIMEOUT_MS);
+    return true;
+  }, []);
   const history = useRef<ParsedDocument[]>([]); // undo stack of doc snapshots
   const future = useRef<ParsedDocument[]>([]); // redo stack
   // Comments the human has themselves changed on this document (created, edited, resolved,
@@ -1124,7 +1152,7 @@ export function App(props: EditorProps = {}): JSX.Element {
         // A canonical autosave is a real save (it wakes the agent) — clear dirty.
         savedRef.current = content;
         setDirty(false);
-        setStatus(t("msg.autosaving"));
+        if (!awaitDurable()) setStatus(t("msg.autosaving"));
       } else {
         // A backup is silent and does NOT end the turn — keep showing work as in-progress.
         setStatus(t("msg.autosaved"));
@@ -1135,15 +1163,31 @@ export function App(props: EditorProps = {}): JSX.Element {
     };
   }, [doc, dirty, loaded, cadence]);
 
-  // A collaboration update is only "saved" after the server's post-persist acknowledgement. The
-  // provider's unsynced counter ends at websocket delivery, which is not durable storage.
+  // A collaboration update is only "saved" after the host confirms the server stored it. The
+  // provider's unsynced counter ends at websocket delivery, which is not durable storage. The
+  // subscription is taken once per mount: AppRoot remounts <App> (by key) whenever the onboarding
+  // api override is installed or cleared, so the resolved host never changes under a mount.
   useEffect(() => {
     const onDurable = hostApi().onDurable;
     if (!loaded || !onDurable) return;
-    return onDurable(() => {
-      if (!dirtyRef.current) setStatus(t("msg.autosaved"));
+    const off = onDurable(() => {
+      durableAckedRef.current = true;
+      // Only settle a save this editor is waiting on, and never while newer edits are unsaved —
+      // so an ack can't overwrite unrelated messages or claim newer work is safe.
+      if (!durablePendingRef.current || dirtyRef.current) return;
+      durablePendingRef.current = false;
+      if (durableTimer.current) clearTimeout(durableTimer.current);
+      setStatus(t("msg.saved"));
     });
+    return () => {
+      off();
+      if (durableTimer.current) clearTimeout(durableTimer.current);
+    };
   }, [loaded]);
+  // Any document change invalidates an earlier acknowledgement: that ack predates this content.
+  useEffect(() => {
+    durableAckedRef.current = false;
+  }, [doc]);
 
   // Keep main informed of unsaved state so window-close can prompt Save/Don't Save.
   useEffect(() => {
@@ -1394,8 +1438,10 @@ export function App(props: EditorProps = {}): JSX.Element {
     if (kind === "canonical") {
       savedRef.current = content;
       setDirty(false);
+      if (!awaitDurable()) setStatus(t("msg.saved"));
+    } else {
+      setStatus(t("msg.checkpointSaved"));
     }
-    setStatus(kind === "canonical" ? "saved" : "checkpoint saved");
   }, [cadence, mode, readOnly]);
   saveNowRef.current = saveNow; // keep the ⌘/Ctrl+S handler pointed at the current saveNow
 
