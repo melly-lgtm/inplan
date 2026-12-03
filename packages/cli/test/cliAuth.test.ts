@@ -6,9 +6,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authPath, clearAuth, loadAuth, revokeAndClearAuth, saveAuth } from "../src/cliAuth";
 
-const signOut = vi.fn(async () => ({ error: null }));
+const signOut = vi.fn<() => Promise<{ error: unknown }>>(async () => ({ error: null }));
+const setSession = vi.fn(async ({ access_token, refresh_token }: { access_token: string; refresh_token: string }) => ({
+  data: { session: { access_token, refresh_token, expires_at: Math.floor(Date.now() / 1000) + 3600 } },
+  error: null,
+}));
 vi.mock("@supabase/supabase-js", () => ({
-  createClient: vi.fn(() => ({ auth: { signOut } })),
+  createClient: vi.fn(() => ({ auth: { signOut, setSession } })),
 }));
 
 let home: string;
@@ -16,6 +20,11 @@ let home: string;
 beforeEach(() => {
   signOut.mockReset();
   signOut.mockResolvedValue({ error: null });
+  setSession.mockReset();
+  setSession.mockImplementation(async ({ access_token, refresh_token }: { access_token: string; refresh_token: string }) => ({
+    data: { session: { access_token, refresh_token, expires_at: Math.floor(Date.now() / 1000) + 3600 } },
+    error: null,
+  }));
   home = mkdtempSync(join(tmpdir(), "inplan-auth-"));
   process.env.INPLAN_HOME = home;
 });
@@ -44,11 +53,20 @@ describe("cliAuth", () => {
     expect(loadAuth()).toEqual(auth);
   });
 
-  it("revokes only the local server session before clearing credentials", async () => {
-    saveAuth({ url: "https://x.supabase.co", anonKey: "anon", refreshToken: "refresh" });
+  it("revokes the bound cached session before clearing credentials", async () => {
+    saveAuth({ url: "https://x.supabase.co", anonKey: "anon", refreshToken: "refresh", accessToken: "access", expiresAt: Math.floor(Date.now() / 1000) + 3600 });
     await expect(revokeAndClearAuth()).resolves.toEqual({ revoked: true });
+    expect(setSession).toHaveBeenCalledWith({ access_token: "access", refresh_token: "refresh" });
     expect(signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(setSession.mock.invocationCallOrder[0]!).toBeLessThan(signOut.mock.invocationCallOrder[0]!);
     expect(loadAuth()).toBeNull();
+  });
+
+  it("reports a resolved server error while still clearing credentials", async () => {
+    signOut.mockResolvedValueOnce({ error: { status: 500, message: "boom" } });
+    saveAuth({ url: "https://x.supabase.co", anonKey: "anon", refreshToken: "refresh", accessToken: "access", expiresAt: Math.floor(Date.now() / 1000) + 3600 });
+    await expect(revokeAndClearAuth()).resolves.toEqual({ revoked: false });
+    expect(existsSync(authPath())).toBe(false);
   });
 
   it("clears credentials when server revocation is inconclusive", async () => {

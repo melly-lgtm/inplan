@@ -98,9 +98,15 @@ export async function revokeAndClearAuth(): Promise<{ revoked: boolean }> {
   let revoked = false;
   if (auth) {
     try {
-      const db = newClient(auth);
-      const { error } = await db.auth.signOut({ scope: "local" });
-      revoked = !error;
+      // Prefer the cached access token so logout never spends the single-use refresh token merely
+      // to revoke it. If there is no usable cache, authedSession refreshes under the normal auth
+      // lock and gives signOut a real, authenticated client instead of an empty client.
+      const cached = await reuseCached(auth, 0);
+      const session = cached ?? (await authedSession());
+      if (session) {
+        const { error } = await session.db.auth.signOut({ scope: "local" });
+        revoked = !error;
+      }
     } catch {
       // Best effort: the local credential is cleared below even when the service is unavailable.
     }
