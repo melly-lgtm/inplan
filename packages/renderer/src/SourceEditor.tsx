@@ -307,7 +307,15 @@ export const SourceEditor = forwardRef<
     if (!v || bindingRef.current) return; // with a plugin binding, it is the source of truth
     const current = v.state.doc.toString();
     if (value !== current) {
-      v.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+      // Replace only the span that differs: an outside change (an agent draft kept below the
+      // human's unsaved text) must not throw their cursor to the top of the document mid-sentence,
+      // which a whole-document replacement does.
+      let from = 0;
+      const max = Math.min(value.length, current.length);
+      while (from < max && value.charCodeAt(from) === current.charCodeAt(from)) from++;
+      let tail = 0;
+      while (tail < max - from && value.charCodeAt(value.length - 1 - tail) === current.charCodeAt(current.length - 1 - tail)) tail++;
+      v.dispatch({ changes: { from, to: current.length - tail, insert: value.slice(from, value.length - tail) } });
     }
   }, [value]);
 
