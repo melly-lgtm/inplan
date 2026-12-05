@@ -246,6 +246,7 @@ export const EN: Catalog = {
   "banner.restartFailed": "Could not reopen inplan. This window is still open; try Restart again.",
   "banner.restartToApply": "— restart inplan to apply.",
   "banner.restart": "Restart",
+  "banner.restarting": "Restarting…",
   "banner.newVersion": "⬆️ A new version is available",
   "banner.updateFailed": "Update failed — try again.",
   "banner.updating": "Updating…",

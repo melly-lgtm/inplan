@@ -2527,8 +2527,9 @@ export function App(props: EditorProps = {}): JSX.Element {
               {restartState === "failed" && <span role="alert" className="ap-update-err">{t("banner.restartFailed")}</span>}
               <span className="ap-spacer" />
               <button
-                className="ap-primary"
+                className="ap-primary ap-restart"
                 disabled={restartState === "running"}
+                aria-busy={restartState === "running"}
                 onClick={async () => {
                   setRestartState("running");
                   try {
@@ -2542,7 +2543,14 @@ export function App(props: EditorProps = {}): JSX.Element {
                   setRestartState("failed");
                 }}
               >
-                {t("banner.restart")}
+                {restartState === "running" ? (
+                  <>
+                    <span className="ap-spinner-sm" aria-hidden="true" />
+                    {t("banner.restarting")}
+                  </>
+                ) : (
+                  t("banner.restart")
+                )}
               </button>
             </>
           ) : (
