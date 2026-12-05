@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "electron-vite";
+import { readInplanVersion } from "./src/main/aboutPanel";
 
 // Bake the PostHog ingest key into the main bundle ONLY when it's provided at build time
 // (the release workflow sets INPLAN_POSTHOG_KEY — a public, write-only key). Without it —
@@ -22,7 +22,7 @@ if (process.env.INPLAN_REQUIRE_PLUGIN_KEY && !PLUGIN_PUBLIC_KEY) {
 }
 // inplan's version, for the About panel: the release bumps only packages/cli/package.json, and the
 // published package (CLI + this app) carries that version. Without it, About showed Electron's.
-const INPLAN_VERSION = (JSON.parse(readFileSync(resolve(__dirname, "../cli/package.json"), "utf8")) as { version: string }).version;
+const INPLAN_VERSION = readInplanVersion(resolve(__dirname, "../cli/package.json"));
 const mainDefine = {
   "process.env.INPLAN_APP_VERSION": JSON.stringify(INPLAN_VERSION),
   ...(POSTHOG_KEY ? { "process.env.INPLAN_POSTHOG_KEY": JSON.stringify(POSTHOG_KEY) } : {}),
