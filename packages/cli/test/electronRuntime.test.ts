@@ -7,11 +7,11 @@
 // first click after every update (0.3.12), and would break `inplan open`'s JSON the same way.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, copyFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { electronBinaryOnDisk, electronDistRel, resolveElectronBinary, runElectronInstaller } from "../src/electronRuntime";
 import { scrubAgentEnv } from "../src/cli";
 
@@ -76,7 +76,7 @@ describe("runElectronInstaller", () => {
     // Run in a child so its stdout is observable: in this process, a stray write would just vanish.
     const probe = join(tmp, "probe.mjs");
     const mod = join(HERE, "..", "src", "electronRuntime.ts");
-    writeFileSync(probe, `import { runElectronInstaller } from ${JSON.stringify(mod)};\nrunElectronInstaller(${JSON.stringify(tmp)}, ${JSON.stringify(process.execPath)});\n`);
+    writeFileSync(probe, `import { runElectronInstaller } from ${JSON.stringify(pathToFileURL(mod).href)};\nrunElectronInstaller(${JSON.stringify(tmp)}, ${JSON.stringify(process.execPath)});\n`);
     const r = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", probe], { encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stdout).toBe("");
@@ -88,12 +88,28 @@ describe("runElectronInstaller", () => {
     writeFileSync(join(tmp, "install.js"), "process.exit(3)");
     expect(() => runElectronInstaller(tmp)).toThrow();
   });
+
+  it("gives up on a download that stalls", () => {
+    writeFileSync(join(tmp, "install.js"), "setInterval(() => {}, 1000)");
+    const started = Date.now();
+    expect(() => runElectronInstaller(tmp, process.execPath, process.env, 300)).toThrow();
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
 });
 
 // The published layout (bin/cli.js + app/main/index.cjs + node_modules/electron), with a fake electron
 // package that behaves like Electron 44's: no binary until first use, and index.js announcing the
 // download on stdout. Its "binary" is a shell script, so this runs where /bin/sh does.
 describe.skipIf(process.platform === "win32")("the built CLI with an undownloaded Electron", () => {
+  // These run the BUILT CLI (as the published package does), so a stale build would test old code.
+  beforeAll(() => {
+    if (!existsSync(CLI)) throw new Error(`${CLI} is missing: run \`npm run build -w @inplan/cli\` first`);
+    const built = statSync(CLI).mtimeMs;
+    for (const src of ["cli.ts", "electronRuntime.ts"]) {
+      if (statSync(join(HERE, "..", "src", src)).mtimeMs > built) throw new Error(`${CLI} is older than src/${src}: run \`npm run build -w @inplan/cli\``);
+    }
+  });
+
   function install(): { cli: string; electronDir: string; bin: string } {
     const root = join(tmp, "inplan");
     mkdirSync(join(root, "bin"), { recursive: true });
@@ -174,6 +190,22 @@ describe.skipIf(process.platform === "win32")("the built CLI with an undownloade
     expect((JSON.parse(r.stdout.trim()) as { status: string }).status).toBe("updated");
     expect(existsSync(bin)).toBe(true);
     expect(readFileSync(join(electronDir, "downloads"), "utf8")).toBe("x");
+  });
+
+  it("a failed download still reports a successful update as updated", () => {
+    const { cli, electronDir, bin } = install();
+    writeFileSync(join(electronDir, "install.js"), "console.log('x'); process.exit(1);");
+    const r = run(cli, ["update"], fakeNpm(0));
+    expect((JSON.parse(r.stdout.trim()) as { status: string }).status).toBe("updated");
+    expect(existsSync(bin)).toBe(false);
+  });
+
+  it("prepare-editor downloads nothing under INPLAN_NO_ELECTRON_DOWNLOAD=1", () => {
+    const { cli, electronDir, bin } = install();
+    const r = run(cli, ["prepare-editor"], { INPLAN_NO_ELECTRON_DOWNLOAD: "1" });
+    expect(JSON.parse(r.stdout.trim())).toEqual({ status: "unavailable" });
+    expect(existsSync(bin)).toBe(false);
+    expect(existsSync(join(electronDir, "downloads"))).toBe(false);
   });
 
   it("a failed update downloads nothing", () => {

@@ -50,7 +50,7 @@ import { versionFromModule } from "./version";
 import { toolActivityText } from "./relayActivity";
 import { ensureDocFile } from "./ensureDoc";
 import { trackCli } from "./telemetry";
-import { electronBinaryOnDisk, resolveElectronBinary, runElectronInstaller } from "./electronRuntime";
+import { ELECTRON_INSTALL_TIMEOUT_MS, electronBinaryOnDisk, resolveElectronBinary, runElectronInstaller } from "./electronRuntime";
 
 // Version is read from the adjacent package.json (see ./version) so a release bumps one place.
 const VERSION = versionFromModule(import.meta.url);
@@ -3201,11 +3201,6 @@ export async function main(): Promise<void> {
     await doLogout();
     return;
   }
-  // Self-update over npm (inplan ships as a global npm install).
-  // Internal (the desktop app's Restart): start an editor on <file> and return at once — no wait, no
-  // agent-side loop. Run through the CLI on disk, so after a self-update it is the NEW install that
-  // resolves the NEW Electron: Electron's own app.relaunch() re-ran the binary the old process came
-  // from, which the update had just replaced.
   // Internal (`update`): make sure the bundled editor's Electron binary is downloaded.
   if (cmd === "prepare-editor") {
     const bundled = resolveBundledApp();
@@ -3213,6 +3208,10 @@ export async function main(): Promise<void> {
     output({ status: ready ? "ready" : "unavailable" });
     return;
   }
+  // Internal (the desktop app's Restart): start an editor on <file> and return at once — no wait, no
+  // agent-side loop. Run through the CLI on disk, so after a self-update it is the NEW install that
+  // resolves the NEW Electron: Electron's own app.relaunch() re-ran the binary the old process came
+  // from, which the update had just replaced.
   if (cmd === "launch-editor") {
     const target = argv[1] ? resolve(argv[1]) : "";
     if (!target || !existsSync(target)) {
@@ -3233,6 +3232,7 @@ export async function main(): Promise<void> {
     return;
   }
 
+  // Self-update over npm (inplan ships as a global npm install).
   if (cmd === "update") {
     const updArgs = argv.slice(1);
     const pkg = getFlag(updArgs, "pkg") ?? UPDATE_PKG;
@@ -3243,7 +3243,9 @@ export async function main(): Promise<void> {
       // Download the new install's editor runtime now, while the user waits on "Updating…", rather
       // than on Restart: since Electron 44 npm no longer fetches it, and Restart's launch has a timeout.
       // Run the CLI now on disk (the new one); best-effort, a failure leaves the download to launch time.
-      if (r.ok && process.argv[1]) spawnSync(process.execPath, [process.argv[1], "prepare-editor"], { stdio: ["ignore", 2, 2] });
+      // Bounded: the download itself times out (ELECTRON_INSTALL_TIMEOUT_MS) and this is the backstop, so
+      // a stalled download can't leave the user on "Updating…" forever.
+      if (r.ok && process.argv[1]) spawnSync(process.execPath, [process.argv[1], "prepare-editor"], { stdio: ["ignore", 2, 2], timeout: ELECTRON_INSTALL_TIMEOUT_MS + 30_000, killSignal: "SIGKILL" });
       output({ status: r.ok ? "updated" : "update_failed", pkg, output: r.output });
     }
     return;

@@ -46,9 +46,13 @@ export function resolveElectronBinary(pkgDir: string, env: NodeJS.ProcessEnv = p
   return electronBinaryOnDisk(pkgDir, platform);
 }
 
+/** How long the ~100 MB download may take before it is abandoned. A proxy that accepts the connection
+ *  and then goes silent would otherwise block its caller (`open`, `update`) forever. */
+export const ELECTRON_INSTALL_TIMEOUT_MS = 180_000;
+
 /** Run electron's install.js to download the binary. Its progress goes to stderr, never stdout.
- *  Throws if the installer fails; the caller decides what a failure means. */
-export function runElectronInstaller(pkgDir: string, nodeExe: string = process.execPath, env: NodeJS.ProcessEnv = process.env): void {
+ *  Throws if the installer fails or outlives `timeoutMs`; the caller decides what a failure means. */
+export function runElectronInstaller(pkgDir: string, nodeExe: string = process.execPath, env: NodeJS.ProcessEnv = process.env, timeoutMs: number = ELECTRON_INSTALL_TIMEOUT_MS): void {
   // fd 2 for the child's stdout as well as its stderr: whatever install.js prints is for humans.
-  execFileSync(nodeExe, [join(pkgDir, "install.js")], { cwd: pkgDir, stdio: ["ignore", 2, 2], env });
+  execFileSync(nodeExe, [join(pkgDir, "install.js")], { cwd: pkgDir, stdio: ["ignore", 2, 2], env, timeout: timeoutMs });
 }
