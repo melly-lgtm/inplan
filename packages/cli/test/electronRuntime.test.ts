@@ -7,16 +7,16 @@
 // first click after every update (0.3.12), and would break `inplan open`'s JSON the same way.
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, openSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { electronBinaryOnDisk, electronDistRel, resolveElectronBinary, runElectronInstaller } from "../src/electronRuntime";
+import { build } from "esbuild";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ELECTRON_INSTALL_TIMEOUT_MS, electronBinaryOnDisk, electronDistRel, electronInstallTimeoutMs, resolveElectronBinary, runElectronInstaller } from "../src/electronRuntime";
 import { scrubAgentEnv } from "../src/cli";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const CLI = join(HERE, "..", "dist", "cli.js");
 const REPO_MODULES = join(HERE, "..", "..", "..", "node_modules");
 let tmp: string;
 
@@ -70,6 +70,14 @@ describe("electronBinaryOnDisk / resolveElectronBinary", () => {
   });
 });
 
+describe("electronInstallTimeoutMs", () => {
+  it("is the default unless INPLAN_ELECTRON_INSTALL_TIMEOUT_MS is a positive number", () => {
+    expect(electronInstallTimeoutMs({})).toBe(ELECTRON_INSTALL_TIMEOUT_MS);
+    expect(electronInstallTimeoutMs({ INPLAN_ELECTRON_INSTALL_TIMEOUT_MS: "600000" })).toBe(600_000);
+    for (const bad of ["", "0", "-5", "soon"]) expect(electronInstallTimeoutMs({ INPLAN_ELECTRON_INSTALL_TIMEOUT_MS: bad })).toBe(ELECTRON_INSTALL_TIMEOUT_MS);
+  });
+});
+
 describe("runElectronInstaller", () => {
   it("sends everything install.js prints to stderr, never stdout", () => {
     writeFileSync(join(tmp, "install.js"), "console.log('Downloading Electron binary...'); require('fs').writeFileSync('ran', '1');");
@@ -88,32 +96,43 @@ describe("runElectronInstaller", () => {
     writeFileSync(join(tmp, "install.js"), "process.exit(3)");
     expect(() => runElectronInstaller(tmp)).toThrow();
   });
-
-  it("gives up on a download that stalls", () => {
-    writeFileSync(join(tmp, "install.js"), "setInterval(() => {}, 1000)");
-    const started = Date.now();
-    expect(() => runElectronInstaller(tmp, process.execPath, process.env, 300)).toThrow();
-    expect(Date.now() - started).toBeLessThan(5000);
-  });
 });
 
 // The published layout (bin/cli.js + app/main/index.cjs + node_modules/electron), with a fake electron
 // package that behaves like Electron 44's: no binary until first use, and index.js announcing the
 // download on stdout. Its "binary" is a shell script, so this runs where /bin/sh does.
 describe.skipIf(process.platform === "win32")("the built CLI with an undownloaded Electron", () => {
-  // These run the BUILT CLI (as the published package does), so a stale build would test old code.
-  beforeAll(() => {
-    if (!existsSync(CLI)) throw new Error(`${CLI} is missing: run \`npm run build -w @inplan/cli\` first`);
-    const built = statSync(CLI).mtimeMs;
-    for (const src of ["cli.ts", "electronRuntime.ts"]) {
-      if (statSync(join(HERE, "..", "src", src)).mtimeMs > built) throw new Error(`${CLI} is older than src/${src}: run \`npm run build -w @inplan/cli\``);
-    }
-  });
+  // The CLI is compiled from THIS source, here, so the suite never runs a stale or missing dist/.
+  // Bundled like tsup does it: @inplan/* inside (from source, as vitest.config.ts aliases them),
+  // third-party packages left as imports, resolved from each fake install's node_modules.
+  let builtDir: string;
+  let BUILT_CLI: string;
+  beforeAll(async () => {
+    builtDir = mkdtempSync(join(tmpdir(), "inplan-cli-build-"));
+    BUILT_CLI = join(builtDir, "cli.js");
+    const pkgs = join(HERE, "..", "..");
+    await build({
+      entryPoints: [join(HERE, "..", "src", "cli.ts")],
+      outfile: BUILT_CLI,
+      bundle: true,
+      platform: "node",
+      format: "esm",
+      target: "node22",
+      packages: "external",
+      alias: {
+        "@inplan/core/node": join(pkgs, "core", "src", "node.ts"),
+        "@inplan/core": join(pkgs, "core", "src", "index.ts"),
+        "@inplan/backend-supabase": join(pkgs, "backend-supabase", "src", "index.ts"),
+      },
+      logLevel: "silent",
+    });
+  }, 60_000);
+  afterAll(() => rmSync(builtDir, { recursive: true, force: true }));
 
   function install(): { cli: string; electronDir: string; bin: string } {
     const root = join(tmp, "inplan");
     mkdirSync(join(root, "bin"), { recursive: true });
-    copyFileSync(CLI, join(root, "bin", "cli.js"));
+    copyFileSync(BUILT_CLI, join(root, "bin", "cli.js"));
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "inplan", version: "0.0.0", type: "module" }));
     mkdirSync(join(root, "app", "main"), { recursive: true });
     writeFileSync(join(root, "app", "main", "index.cjs"), "");
@@ -147,7 +166,17 @@ describe.skipIf(process.platform === "win32")("the built CLI with an undownloade
   function run(cli: string, args: string[], extra: Record<string, string> = {}) {
     const { INPLAN_APP_CMD: _cmd, ELECTRON_OVERRIDE_DIST_PATH: _dist, ...base } = scrubAgentEnv(process.env);
     const env = { ...base, INPLAN_HOME: join(tmp, "home"), INPLAN_SIDECAR_DIR: join(tmp, "home", "sidecars"), CI: "1", INPLAN_NO_SKILL_INSTALL: "1", ...extra };
-    return spawnSync(process.execPath, [cli, ...args], { env, encoding: "utf8" });
+    // Bounded, so a regression that hangs fails here instead of blocking the run (spawnSync also blocks
+    // vitest's own timeout). Output goes to files, not pipes: a stalled install.js left behind would
+    // hold a pipe open and keep spawnSync waiting after the timeout.
+    const out = join(tmp, `out-${Math.random().toString(36).slice(2)}`);
+    const fds = [openSync(`${out}.1`, "w"), openSync(`${out}.2`, "w")] as const;
+    try {
+      const r = spawnSync(process.execPath, [cli, ...args], { env, stdio: ["ignore", fds[0], fds[1]], timeout: 20_000, killSignal: "SIGKILL" });
+      return { status: r.status, stdout: readFileSync(`${out}.1`, "utf8"), stderr: readFileSync(`${out}.2`, "utf8") };
+    } finally {
+      fds.forEach((fd) => closeSync(fd));
+    }
   }
 
   it("launch-editor downloads it and prints only its JSON, which the app's Restart parses whole", async () => {
@@ -197,6 +226,16 @@ describe.skipIf(process.platform === "win32")("the built CLI with an undownloade
     writeFileSync(join(electronDir, "install.js"), "console.log('x'); process.exit(1);");
     const r = run(cli, ["update"], fakeNpm(0));
     expect((JSON.parse(r.stdout.trim()) as { status: string }).status).toBe("updated");
+    expect(existsSync(bin)).toBe(false);
+  });
+
+  it("a download that stalls is abandoned, and the update still reports updated promptly", () => {
+    const { cli, electronDir, bin } = install();
+    writeFileSync(join(electronDir, "install.js"), "console.log('Downloading Electron binary...'); setInterval(() => {}, 1000);");
+    const started = Date.now();
+    const r = run(cli, ["update"], { ...fakeNpm(0), INPLAN_ELECTRON_INSTALL_TIMEOUT_MS: "500" });
+    expect((JSON.parse(r.stdout.trim()) as { status: string }).status).toBe("updated");
+    expect(Date.now() - started).toBeLessThan(10_000);
     expect(existsSync(bin)).toBe(false);
   });
 

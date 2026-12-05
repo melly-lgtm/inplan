@@ -50,9 +50,16 @@ export function resolveElectronBinary(pkgDir: string, env: NodeJS.ProcessEnv = p
  *  and then goes silent would otherwise block its caller (`open`, `update`) forever. */
 export const ELECTRON_INSTALL_TIMEOUT_MS = 180_000;
 
+/** The download bound in effect: INPLAN_ELECTRON_INSTALL_TIMEOUT_MS (a positive number of ms) when
+ *  set, which lets a slow line allow more and lets the tests prove a stall is abandoned. */
+export function electronInstallTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const v = Number(env.INPLAN_ELECTRON_INSTALL_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? v : ELECTRON_INSTALL_TIMEOUT_MS;
+}
+
 /** Run electron's install.js to download the binary. Its progress goes to stderr, never stdout.
  *  Throws if the installer fails or outlives `timeoutMs`; the caller decides what a failure means. */
-export function runElectronInstaller(pkgDir: string, nodeExe: string = process.execPath, env: NodeJS.ProcessEnv = process.env, timeoutMs: number = ELECTRON_INSTALL_TIMEOUT_MS): void {
+export function runElectronInstaller(pkgDir: string, nodeExe: string = process.execPath, env: NodeJS.ProcessEnv = process.env, timeoutMs: number = electronInstallTimeoutMs(env)): void {
   // fd 2 for the child's stdout as well as its stderr: whatever install.js prints is for humans.
   execFileSync(nodeExe, [join(pkgDir, "install.js")], { cwd: pkgDir, stdio: ["ignore", 2, 2], env, timeout: timeoutMs });
 }

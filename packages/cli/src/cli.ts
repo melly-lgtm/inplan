@@ -50,7 +50,7 @@ import { versionFromModule } from "./version";
 import { toolActivityText } from "./relayActivity";
 import { ensureDocFile } from "./ensureDoc";
 import { trackCli } from "./telemetry";
-import { ELECTRON_INSTALL_TIMEOUT_MS, electronBinaryOnDisk, resolveElectronBinary, runElectronInstaller } from "./electronRuntime";
+import { electronInstallTimeoutMs, electronBinaryOnDisk, resolveElectronBinary, runElectronInstaller } from "./electronRuntime";
 
 // Version is read from the adjacent package.json (see ./version) so a release bumps one place.
 const VERSION = versionFromModule(import.meta.url);
@@ -3243,9 +3243,11 @@ export async function main(): Promise<void> {
       // Download the new install's editor runtime now, while the user waits on "Updating…", rather
       // than on Restart: since Electron 44 npm no longer fetches it, and Restart's launch has a timeout.
       // Run the CLI now on disk (the new one); best-effort, a failure leaves the download to launch time.
-      // Bounded: the download itself times out (ELECTRON_INSTALL_TIMEOUT_MS) and this is the backstop, so
-      // a stalled download can't leave the user on "Updating…" forever.
-      if (r.ok && process.argv[1]) spawnSync(process.execPath, [process.argv[1], "prepare-editor"], { stdio: ["ignore", 2, 2], timeout: ELECTRON_INSTALL_TIMEOUT_MS + 30_000, killSignal: "SIGKILL" });
+      // Bounded: the download itself times out (runElectronInstaller), so a stalled download can't leave
+      // the user on "Updating…" forever. That inner bound is the one that counts: the app reads this
+      // command's stderr through a pipe, which a still-running install.js would hold open. The timeout
+      // here is only a backstop for prepare-editor itself.
+      if (r.ok && process.argv[1]) spawnSync(process.execPath, [process.argv[1], "prepare-editor"], { stdio: ["ignore", 2, 2], timeout: electronInstallTimeoutMs() + 30_000, killSignal: "SIGKILL" });
       output({ status: r.ok ? "updated" : "update_failed", pkg, output: r.output });
     }
     return;
