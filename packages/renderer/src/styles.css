@@ -47,7 +47,11 @@ body {
 .ap-spinner { width: 28px; height: 28px; border: 3px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: ap-spin 0.8s linear infinite; }
 .ap-spinner-sm { width: 14px; height: 14px; border: 2px solid var(--line-strong); border-top-color: var(--accent); border-radius: 50%; animation: ap-spin 0.8s linear infinite; flex-shrink: 0; }
 @keyframes ap-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .ap-spinner { animation-duration: 2.4s; } }
+/* Restart: while the replacement launches (up to ~35s) the button must visibly be busy, not look clickable. */
+.ap-restart { display: inline-flex; align-items: center; gap: 6px; }
+.ap-restart:disabled { opacity: 0.6; cursor: progress; }
+.ap-restart .ap-spinner-sm { border-color: color-mix(in srgb, currentColor 40%, transparent); border-top-color: currentColor; }
+@media (prefers-reduced-motion: reduce) { .ap-spinner, .ap-spinner-sm { animation-duration: 2.4s; } }
 
 /* top bar */
 .ap-topbar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--bg); }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -50,6 +50,7 @@ import { versionFromModule } from "./version";
 import { toolActivityText } from "./relayActivity";
 import { ensureDocFile } from "./ensureDoc";
 import { trackCli } from "./telemetry";
+import { electronInstallTimeoutMs, electronBinaryOnDisk, resolveElectronBinary, runElectronInstaller } from "./electronRuntime";
 
 // Version is read from the adjacent package.json (see ./version) so a release bumps one place.
 const VERSION = versionFromModule(import.meta.url);
@@ -105,34 +106,13 @@ type BundledApp =
   | { appMain: null } // no bundled app (running from source/dev)
   | { appMain: string; error: string }; // app present, but its Electron runtime is unavailable
 
-/** Electron's binary path relative to its package's `dist/` — matches electron's own index.js
- *  (`join(pkgDir, "dist", <name>)`). win32: electron.exe; darwin: the .app's MacOS binary. */
-function electronDistRel(platform: NodeJS.Platform): string {
-  if (platform === "win32") return "electron.exe";
-  if (platform === "darwin") return join("Electron.app", "Contents", "MacOS", "Electron");
-  return "electron";
-}
-
-/** Locate electron's binary on disk even when `path.txt` is absent. `require("electron")` reads
- *  path.txt (written by electron's postinstall) and THROWS if it's missing — but the binary can be
- *  present anyway (a proxy/AV blocked the download so postinstall never finished, and the user
- *  extracted the zip by hand — a common Windows case). Probe `dist/<bin>` directly, and self-heal
- *  by writing path.txt so the normal require works from then on. Null when there's truly no binary. */
-function electronBinaryFromDisk(reqUrl: string): string | null {
+/** The installed `electron` package's directory, or null when it isn't installed at all. Resolves
+ *  only its package.json: requiring the package itself can print to stdout (see electronRuntime). */
+function electronPkgDir(reqUrl: string): string | null {
   try {
-    const pkgDir = dirname(createRequire(reqUrl).resolve("electron/package.json"));
-    const rel = electronDistRel(process.platform);
-    const bin = join(pkgDir, "dist", rel);
-    if (!existsSync(bin)) return null;
-    try {
-      const pathFile = join(pkgDir, "path.txt");
-      if (!existsSync(pathFile)) writeFileSync(pathFile, rel); // self-heal for next time
-    } catch {
-      /* best-effort — we already have the path to return */
-    }
-    return bin;
+    return dirname(createRequire(reqUrl).resolve("electron/package.json"));
   } catch {
-    return null; // electron not installed at all
+    return null;
   }
 }
 
@@ -203,12 +183,11 @@ function expandArchiveWindows(zipPath: string, destDir: string): boolean {
 function autoInstallElectron(reqUrl: string): boolean {
   if (process.env.INPLAN_NO_ELECTRON_DOWNLOAD === "1") return false;
   try {
-    const pkgDir = dirname(createRequire(reqUrl).resolve("electron/package.json"));
-    const installJs = join(pkgDir, "install.js");
-    if (!existsSync(installJs)) return false;
-    process.stderr.write("[inplan] editor runtime missing — retrying the download …\n");
-    execFileSync(process.execPath, [installJs], { cwd: pkgDir, stdio: "inherit", env: process.env });
-    if (electronBinaryFromDisk(reqUrl) !== null) return true;
+    const pkgDir = electronPkgDir(reqUrl);
+    if (!pkgDir || !existsSync(join(pkgDir, "install.js"))) return false;
+    process.stderr.write("[inplan] downloading the editor runtime …\n");
+    runElectronInstaller(pkgDir);
+    if (electronBinaryOnDisk(pkgDir) !== null) return true;
     // The download succeeded (electron's own checksum check would have thrown otherwise) but its
     // extractor left no binary behind — re-extract the same already-verified zip a different way.
     if (process.platform === "win32") {
@@ -218,7 +197,7 @@ function autoInstallElectron(reqUrl: string): boolean {
         writeFileSync(join(pkgDir, "path.txt"), "electron.exe");
       }
     }
-    return electronBinaryFromDisk(reqUrl) !== null;
+    return electronBinaryOnDisk(pkgDir) !== null;
   } catch {
     return false;
   }
@@ -228,18 +207,13 @@ function resolveBundledApp(): BundledApp {
   const here = dirname(fileURLToPath(import.meta.url));
   const appMain = join(here, "..", "app", "main", "index.cjs");
   if (!existsSync(appMain)) return { appMain: null }; // source/dev — no sibling app/
-  // require("electron") returns the binary path, but THROWS ("Electron failed to install
-  // correctly") whenever path.txt is missing — even if the binary is actually on disk. So treat
-  // any failure (or a stale/nonexistent path) as inconclusive and fall back to a direct disk probe.
-  try {
-    const electron = createRequire(import.meta.url)("electron") as unknown;
-    if (typeof electron === "string" && electron && existsSync(electron)) return { electron, appMain };
-  } catch {
-    /* fall through to the disk probe */
-  }
-  const onDisk = electronBinaryFromDisk(import.meta.url);
+  // Never require("electron") here: since Electron 44 that downloads a missing binary and announces
+  // it on stdout, corrupting the JSON this command prints. Probe the disk instead; a missing binary
+  // is downloaded by autoInstallElectron, with its output on stderr.
+  const pkgDir = electronPkgDir(import.meta.url);
+  const onDisk = pkgDir ? resolveElectronBinary(pkgDir) : null;
   if (onDisk) return { electron: onDisk, appMain };
-  return { appMain, error: "Electron's binary isn't installed — its download was likely blocked (proxy/AV), and path.txt is missing" };
+  return { appMain, error: pkgDir ? "Electron's binary isn't downloaded yet, or its download was blocked (proxy/AV)" : "the electron package isn't installed" };
 }
 
 function spawnApp(file: string): number | null {
@@ -3227,7 +3201,13 @@ export async function main(): Promise<void> {
     await doLogout();
     return;
   }
-  // Self-update over npm (inplan ships as a global npm install).
+  // Internal (`update`): make sure the bundled editor's Electron binary is downloaded.
+  if (cmd === "prepare-editor") {
+    const bundled = resolveBundledApp();
+    const ready = "electron" in bundled || (bundled.appMain !== null && autoInstallElectron(import.meta.url));
+    output({ status: ready ? "ready" : "unavailable" });
+    return;
+  }
   // Internal (the desktop app's Restart): start an editor on <file> and return at once — no wait, no
   // agent-side loop. Run through the CLI on disk, so after a self-update it is the NEW install that
   // resolves the NEW Electron: Electron's own app.relaunch() re-ran the binary the old process came
@@ -3252,6 +3232,7 @@ export async function main(): Promise<void> {
     return;
   }
 
+  // Self-update over npm (inplan ships as a global npm install).
   if (cmd === "update") {
     const updArgs = argv.slice(1);
     const pkg = getFlag(updArgs, "pkg") ?? UPDATE_PKG;
@@ -3259,6 +3240,14 @@ export async function main(): Promise<void> {
       output({ status: "update_check", pkg, ...(await checkForUpdate({ pkg, current: VERSION })) });
     } else {
       const r = await selfUpdate(pkg);
+      // Download the new install's editor runtime now, while the user waits on "Updating…", rather
+      // than on Restart: since Electron 44 npm no longer fetches it, and Restart's launch has a timeout.
+      // Run the CLI now on disk (the new one); best-effort, a failure leaves the download to launch time.
+      // Bounded: the download itself times out (runElectronInstaller), so a stalled download can't leave
+      // the user on "Updating…" forever. That inner bound is the one that counts: the app reads this
+      // command's stderr through a pipe, which a still-running install.js would hold open. The timeout
+      // here is only a backstop for prepare-editor itself.
+      if (r.ok && process.argv[1]) spawnSync(process.execPath, [process.argv[1], "prepare-editor"], { stdio: ["ignore", 2, 2], timeout: electronInstallTimeoutMs() + 30_000, killSignal: "SIGKILL" });
       output({ status: r.ok ? "updated" : "update_failed", pkg, output: r.output });
     }
     return;
