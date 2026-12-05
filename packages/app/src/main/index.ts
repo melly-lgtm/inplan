@@ -16,6 +16,7 @@ import { createI18nController } from "./i18nController";
 import { track, type TelemetryProps } from "./telemetry";
 import { registerPluginScheme, handlePluginScheme, pluginInfo, startDesktopPlugin, stopDesktopPlugin } from "./desktopPlugin";
 import { startCloudSignIn, type CloudSignIn } from "./cloudAuth";
+import { aboutPanelOptions } from "./aboutPanel";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -45,7 +46,9 @@ const pluginToken = (): Promise<string | null> =>
 // macOS app menu (built from app.name) and the About panel read it. (Run via the bundled
 // electron binary, the dock/⌘-Tab name still comes from the binary's bundle until packaged.)
 app.setName("inplan");
-app.setAboutPanelOptions({ applicationName: "inplan" });
+// The About panel's version is inplan's (baked in from packages/cli/package.json by the build), not
+// Electron's, which is what it showed by default.
+app.setAboutPanelOptions(aboutPanelOptions(process.env.INPLAN_APP_VERSION, process.versions.electron));
 
 // Log main-process errors to stderr instead of Electron's default GUI error dialog.
 process.on("uncaughtException", (err) => {

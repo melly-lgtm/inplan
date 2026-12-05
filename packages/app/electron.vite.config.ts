@@ -1,4 +1,5 @@
 import react from "@vitejs/plugin-react";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "electron-vite";
 
@@ -19,7 +20,11 @@ const PLUGIN_PUBLIC_KEY = process.env.INPLAN_PLUGIN_PUBLIC_KEY;
 if (process.env.INPLAN_REQUIRE_PLUGIN_KEY && !PLUGIN_PUBLIC_KEY) {
   throw new Error("INPLAN_REQUIRE_PLUGIN_KEY is set but INPLAN_PLUGIN_PUBLIC_KEY is missing — refusing to ship a release without the plugin verifier key.");
 }
+// inplan's version, for the About panel: the release bumps only packages/cli/package.json, and the
+// published package (CLI + this app) carries that version. Without it, About showed Electron's.
+const INPLAN_VERSION = (JSON.parse(readFileSync(resolve(__dirname, "../cli/package.json"), "utf8")) as { version: string }).version;
 const mainDefine = {
+  "process.env.INPLAN_APP_VERSION": JSON.stringify(INPLAN_VERSION),
   ...(POSTHOG_KEY ? { "process.env.INPLAN_POSTHOG_KEY": JSON.stringify(POSTHOG_KEY) } : {}),
   ...(PLUGIN_PUBLIC_KEY ? { "process.env.INPLAN_PLUGIN_PUBLIC_KEY": JSON.stringify(PLUGIN_PUBLIC_KEY) } : {}),
 };
