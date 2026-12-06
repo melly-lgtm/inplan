@@ -3308,7 +3308,7 @@ export async function main(): Promise<void> {
 
   if (!cmd || !["open", "wait", "signal", "message", "comment", "relay", "status", "promote", "demote", "upload", "asset-upload"].includes(cmd)) {
     process.stderr.write(
-      "usage: inplan open  <file>   (create/open a local plan in the editor)\n" +
+      "usage: inplan open  <file> [--model NAME] [--handoff]   (create/open a local plan in the editor)\n" +
         "       inplan wait   <file|--remote DOC_ID> [--model NAME] [--cursor N] [--confirmed-comment-deletion=a,b] [--handoff] [--done] [--reload]\n" +
         "       inplan signal <file|--remote DOC_ID> [--done] [--reload]\n" +
         '       inplan message <file> "your message"   (relay a note to the editor status bar)\n' +

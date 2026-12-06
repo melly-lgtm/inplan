@@ -9,13 +9,18 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { scrubAgentEnv } from "../src/cli";
 import { parseLog } from "@inplan/core";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
 // An "editor" that exits at once: a host that shows the document itself has no window to keep alive.
 const NOTIFY_ONLY_EDITOR = `${process.execPath} -e "0"`;
+
+// These spawn the BUILT CLI (CI builds before testing). Fail with the fix, not a confusing status.
+beforeAll(() => {
+  if (!existsSync(CLI)) throw new Error(`${CLI} is missing — run \`npm run build -w @inplan/cli\` first`);
+});
 
 let home: string;
 let env: NodeJS.ProcessEnv;
@@ -54,6 +59,12 @@ describe("inplan --handoff", () => {
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout.trim())).toMatchObject({ status: "handed_off" });
     expect(logTypes().at(-1)).toBe("agent_revised");
+  });
+
+  it("the usage text lists --handoff for both open and wait", () => {
+    const usage = run([]).stderr + run([]).stdout;
+    expect(usage).toMatch(/inplan open .*\[--handoff\]/);
+    expect(usage).toMatch(/inplan wait .*\[--handoff\]/);
   });
 
   it("refuses --handoff on a cloud document", () => {
