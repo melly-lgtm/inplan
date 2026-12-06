@@ -106,6 +106,11 @@ export interface DocPayload {
    *  gave). The editor shows a dismissible "may be writing the first draft" banner while the body
    *  is empty. Absent = nothing pending, which is every document a human created. */
   draftPending?: { model: string };
+  /** The agent holds the turn: the human finished theirs and the agent has not answered yet (see
+   *  `agentTurnFrom` in @inplan/core). The editor opens locked — "Agent is thinking", with "take
+   *  back control" — exactly as it is after its own Finish turn, so a reload or a reopen mid-turn
+   *  cannot put an editable page over a revision still being written. Absent = the human's turn. */
+  agentTurn?: boolean;
 }
 
 export interface SaveOptions {

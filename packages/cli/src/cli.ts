@@ -433,7 +433,7 @@ export async function waitCycle(
   confirmed: Set<string>,
   model?: string,
   gate: PluginGate | null = null,
-  opts: { liveFill?: boolean } = {},
+  opts: { liveFill?: boolean; handoff?: boolean } = {},
 ): Promise<WaitOutcome> {
   const { channel, store } = backend;
   const history = await backend.history();
@@ -580,10 +580,46 @@ export async function waitCycle(
   // append here crashed the whole wait with NO status — the one exit that must never happen once
   // proposalOut is carrying the landing signal. The wait itself may still work (reads can be
   // healthy while writes fail), and if it doesn't, wait_failed reports with proposalOut attached.
+  let turnMarker: LogEntry | null = null;
   try {
-    await channel.append({ actor: "agent", type: LogEventType.AgentRevised });
+    turnMarker = await channel.append({ actor: "agent", type: LogEventType.AgentRevised });
   } catch {
     process.stderr.write("inplan: could not log the turn marker (control log write failed) — the editor may keep showing 'Agent is thinking' until it reloads.\n");
+  }
+
+  // ── Handoff: end the agent's turn here instead of blocking for the human's. ──────────────────
+  //
+  // For hosts whose agent turns are bounded (a hosted chat whose sandbox lives for one turn, a CI
+  // job): the agent cannot sit in a wait for as long as the human takes, so the HOST watches the
+  // control log and starts the agent's next turn when the human finishes theirs. Everything above
+  // — the gate, the park, the turn marker — ran exactly as for a blocking wait, so the human's
+  // editor sees the same events either way.
+  //
+  // The cursor moves to the turn marker: whatever the human logged before it is the turn the agent
+  // just answered (the host handed it over), so a later blocking `wait` must not report it again.
+  // No lock is claimed — this process never waits, so it has nothing to supersede or step down
+  // from. A failed marker append leaves the cursor where it was, which re-reports rather than
+  // skips: the safe direction when the log is write-degraded.
+  if (opts.handoff) {
+    if (turnMarker) {
+      try {
+        await channel.setCursor(turnMarker.seq);
+      } catch {
+        process.stderr.write("inplan: could not persist the wait cursor — the next wait may report entries this turn already answered.\n");
+      }
+    }
+    backend.logExit("status:handed_off");
+    output({
+      status: "handed_off",
+      mode: modeFrom(history).cadence,
+      humanLocked: false,
+      settings: settingsFromEntries(history),
+      agentAuthor: agentAuthorFor(model),
+      ...proposalOut,
+      cursor: turnMarker ? turnMarker.seq : cursor,
+      closed: false,
+    });
+    return "ok";
   }
 
   // ── Everything below only READS, WAITS, and REPORTS. ──────────────────────────────────────────
@@ -3266,11 +3302,14 @@ export async function main(): Promise<void> {
       .map((s) => s.trim())
       .filter(Boolean),
   );
+  // `--handoff` (open/wait): process the agent's turn, then return instead of waiting for the human
+  // — for hosts that start the agent's next turn themselves (see waitCycle).
+  const handoff = (cmd === "open" || cmd === "wait") && hasFlag(args, "handoff");
 
   if (!cmd || !["open", "wait", "signal", "message", "comment", "relay", "status", "promote", "demote", "upload", "asset-upload"].includes(cmd)) {
     process.stderr.write(
-      "usage: inplan open  <file>   (create/open a local plan in the editor)\n" +
-        "       inplan wait   <file|--remote DOC_ID> [--model NAME] [--cursor N] [--confirmed-comment-deletion=a,b] [--done] [--reload]\n" +
+      "usage: inplan open  <file> [--model NAME] [--handoff]   (create/open a local plan in the editor)\n" +
+        "       inplan wait   <file|--remote DOC_ID> [--model NAME] [--cursor N] [--confirmed-comment-deletion=a,b] [--handoff] [--done] [--reload]\n" +
         "       inplan signal <file|--remote DOC_ID> [--done] [--reload]\n" +
         '       inplan message <file> "your message"   (relay a note to the editor status bar)\n' +
         "       inplan comment <file> (--parent-id <id>|--doc|--span \"text\") --text \"...\" [--model NAME] [--may-resolve] [--question <json>]\n" +
@@ -3298,6 +3337,7 @@ export async function main(): Promise<void> {
   const remoteDocId = getFlag(args, "remote");
   if (remoteDocId) {
     rejectCommentOnCloud(cmd, false);
+    if (handoff) rejectHandoffOnCloud();
     // Storage-only: no collab session to open, so this never enters `runRemote` (which has no
     // asset-upload case and would fall through to a sync).
     if (cmd === "asset-upload") {
@@ -3360,6 +3400,7 @@ export async function main(): Promise<void> {
   }
   if (route.kind === "cloud") {
     rejectCommentOnCloud(cmd, true);
+    if (handoff) rejectHandoffOnCloud();
     // `file` is this promoted local doc — pass it so a Save-locally request can
     // bring the body back to disk here.
     await runRemote(cmd, route.docId, explicitCursor, confirmed, args, file, model);
@@ -3505,7 +3546,15 @@ export async function main(): Promise<void> {
   // document in — those writes have to keep reaching the editor (see waitCycle's live-fill block).
   // Not the remote path: there the working copy's lifecycle belongs to runRemote's hydrate/re-sync,
   // and the agent edits between runs rather than during one.
-  await waitCycle(fsBackend(file), explicitCursor, confirmed, model, gate, { liveFill: true });
+  // A handoff never waits, so there is nothing for the live fill to watch.
+  await waitCycle(fsBackend(file), explicitCursor, confirmed, model, gate, handoff ? { handoff: true } : { liveFill: true });
+}
+
+/** `--handoff` is for local documents only: a cloud doc's working copy is hydrated and re-synced
+ *  around a blocking run (runRemote), and ending that run early would skip the re-sync. */
+function rejectHandoffOnCloud(): never {
+  process.stderr.write("inplan: --handoff works on local documents only; a cloud document needs a blocking `wait --remote`.\n");
+  process.exit(64);
 }
 
 // Run the CLI only when this module IS the invoked program — i.e. `node dist/cli.js …` or the

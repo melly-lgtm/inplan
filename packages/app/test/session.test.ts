@@ -266,6 +266,35 @@ describe("Session.complete clears the unsaved flag", () => {
   });
 });
 
+describe("Session.load reports a turn the agent still holds", () => {
+  // Reopening the document (or the window reloading) after Finish turn must open locked, as the
+  // editor that handed the turn over is, rather than editable while the agent is still writing.
+  const log = (actor: "user" | "agent", type: string, payload?: unknown): void => {
+    appendLog(session.paths.logPath, { actor, type, ...(payload !== undefined ? { payload } : {}) });
+  };
+
+  it("flags it after the human's Finish turn, and still after the window closed", async () => {
+    log("agent", LogEventType.AgentRevised);
+    log("user", LogEventType.TurnEnded, { bytes: 40 });
+    expect((await session.load()).agentTurn).toBe(true);
+    log("user", LogEventType.SessionClosed, { reason: "window_closed" });
+    expect((await session.load()).agentTurn).toBe(true);
+  });
+
+  it("drops it once the agent answers or the human takes back control", async () => {
+    log("user", LogEventType.TurnEnded, { bytes: 40 });
+    log("agent", LogEventType.AgentRevised);
+    expect((await session.load()).agentTurn).toBeUndefined();
+    log("user", LogEventType.TurnEnded, { bytes: 41 });
+    log("user", LogEventType.HumanReclaimed);
+    expect((await session.load()).agentTurn).toBeUndefined();
+  });
+
+  it("is absent on a document whose turn was never handed over", async () => {
+    expect((await session.load()).agentTurn).toBeUndefined();
+  });
+});
+
 describe("Session.load reports a first draft the agent has yet to write", () => {
   // `inplan open` logs DraftPending when an agent creates the document; the editor shows a
   // dismissible "may be writing the first draft" banner for as long as that is still true.

@@ -90,6 +90,30 @@ export function parseLog(text: string): LogEntry[] {
     .map(parseLogLine);
 }
 
+/** Whether the agent holds the turn, read off the control log: the human's last Finish turn
+ *  (turn_ended) has not been answered. The agent answers by logging agent_revised (every `wait`,
+ *  `--handoff` included, logs it as its turn marker), or by landing or parking an edit; the human
+ *  ends it early with "take back control" (human_reclaimed). An editor opened mid-turn uses this to
+ *  open locked, as the one that handed the turn over already is: otherwise a reload, or reopening
+ *  the document, put an editable page in front of the human while the agent was still writing.
+ *
+ *  NOT session_closed: closing the window does not take the turn back — the agent is still working
+ *  and its answer still lands. A stuck lock stays escapable through "take back control". */
+export function agentTurnFrom(entries: readonly LogEntry[]): boolean {
+  let held = false;
+  for (const e of entries) {
+    if (e.actor === "user" && e.type === LogEventType.TurnEnded) held = true;
+    else if (e.actor === "user" && e.type === LogEventType.HumanReclaimed) held = false;
+    else if (
+      e.actor === "agent" &&
+      (e.type === LogEventType.AgentRevised || e.type === LogEventType.DocumentEdited || e.type === LogEventType.AgentRevisionProposed)
+    ) {
+      held = false;
+    }
+  }
+  return held;
+}
+
 /** The model an agent named when it created this document with `inplan open`, while its first draft
  *  is still to come — read off the control log; null otherwise. The log is never reset, so the
  *  draft_pending entry must be retired by whatever ends that expectation: the draft arriving (the

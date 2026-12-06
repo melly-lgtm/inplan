@@ -123,7 +123,10 @@ skill, `skill/SKILL.md`, and ask again.)
 The agent drives the loop through the CLI — `inplan open <file>` (open the editor and
 block until you act), `inplan wait <file>` (resume after the next action), `inplan signal
 <file> --done` (suggest the plan is ready; you still decide). When installed from npm,
-`inplan open` launches the **bundled** desktop editor.
+`inplan open` launches the **bundled** desktop editor. A host that starts the agent's
+turns itself (bounded sessions, such as a hosted chat) has the agent end each turn with
+`inplan open <file> --handoff` (first turn) or `inplan wait <file> --handoff`; either
+processes the turn and exits instead of blocking. Local documents only.
 
 From a **source checkout**, set `INPLAN_APP_CMD` to your built `@inplan/app` (or the CLI
 runs headless); run the editor standalone with `npm run dev -w @inplan/app`.

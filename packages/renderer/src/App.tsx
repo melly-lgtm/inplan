@@ -597,7 +597,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     // has synced — bounded — rather than mounting the editor on a blank page that fills in later.
     const bindingReady = settleWithin(hostApi().binding?.ready, BINDING_READY_TIMEOUT_MS);
     Promise.all([hostApi().load(), bindingReady])
-      .then(([{ content, path, readOnly: ro, focusCommentId, shareLink, commentLinkParam, draftPending }, synced]) => {
+      .then(([{ content, path, readOnly: ro, focusCommentId, shareLink, commentLinkParam, draftPending, agentTurn }, synced]) => {
         if (cancelled || docGenRef.current !== loadGen) return; // unmounted, or a navigation already installed a newer document
         docPathRef.current = path;
         humanTouchedComments.current = new Set(); // ownership of comments is per document
@@ -624,6 +624,11 @@ export function App(props: EditorProps = {}): JSX.Element {
         // The banner is load metadata: raised even when a newer update was adopted meanwhile — if that
         // update has content, the banner's own rule drops it at once.
         setDraftPendingModel(draftPending?.model ?? null);
+        // Opened while the agent holds the turn (a reload or a reopen after Finish turn): the same
+        // lock Finish turn sets, cleared the same way — the agent's answer, or "take back control".
+        // Only ever raised here: an agent that answered while this load was in flight already
+        // cleared it, and a lock this editor raised itself must not be dropped by a stale read.
+        if (agentTurn) setAgentThinking(true);
         setLoaded(true);
         // Durable re-show: if a proposal was parked (e.g. the app was closed
         // mid-review), surface it again rather than silently accepting it. Generation-guarded:
@@ -644,7 +649,7 @@ export function App(props: EditorProps = {}): JSX.Element {
     // in flight would let the generation guard drop a WON settlement's accepted content (the
     // row is already terminal; it would never resurface). The flush effect below runs it once
     // the settle completes.
-    const processNavigated = ({ content, path, readOnly: ro, focusCommentId, shareLink, commentLinkParam, draftPending }: { content: string; path: string; readOnly?: boolean; focusCommentId?: string; shareLink?: string; commentLinkParam?: string; draftPending?: { model: string } }): void => {
+    const processNavigated = ({ content, path, readOnly: ro, focusCommentId, shareLink, commentLinkParam, draftPending, agentTurn }: { content: string; path: string; readOnly?: boolean; focusCommentId?: string; shareLink?: string; commentLinkParam?: string; draftPending?: { model: string }; agentTurn?: boolean }): void => {
       // Undo/redo is per-doc: stash the leaving doc's stacks so returning restores them, and load
       // the destination's own (empty on first visit). Per-doc still holds — an undo can never pull
       // another doc's content — but the history now survives navigation instead of being dropped.
@@ -678,7 +683,7 @@ export function App(props: EditorProps = {}): JSX.Element {
       humanTouchedComments.current = restored?.touched ?? new Set(); // ownership travels with the stacks it guards
       setProposal(null);
       setReviewOpen(false);
-      setAgentThinking(false);
+      setAgentThinking(agentTurn === true); // the turn belongs to the destination document
       setAgentDone(false);
       setAgentMessages([]); // notes belong to the doc we just left — don't carry them over
       setDraftPendingModel(draftPending?.model ?? null); // the banner belongs to the document it was raised for
