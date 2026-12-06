@@ -352,6 +352,22 @@ the plan, then call `wait`.** Do not pass `--cursor` and do not hand-manage it.
    Then wait again, and stop on the same two conditions as step 5: `status: closed`,
    or a handoff carrying `editorGone: true`.
 
+### Hosts that run the turns (`--handoff`)
+
+Some hosts end your session after every turn and start your next one themselves when
+the human finishes theirs (for example a hosted chat whose sandbox lasts one turn).
+**Only when the host's instructions say so**, end each turn with `--handoff` instead
+of a blocking `open`/`wait`:
+
+    inplan open <name>.plan.md --handoff --model "<your model>"   # first turn
+    inplan wait <name>.plan.md --handoff --model "<your model>"   # every later turn
+
+It processes your turn exactly as `wait` does (`confirm_required` and
+`integrity_error` still need fixing first; Review mode still parks your body edit) and
+unlocks the human's editor, then prints `status: handed_off` and exits. Do not call
+`wait` again after it; your turn is over. The host gives you the human's actions in
+your next turn. `--handoff` works on local documents only.
+
 ## Keeping the human informed
 
 The human can't see your terminal — anything you'd "say" about your work is
