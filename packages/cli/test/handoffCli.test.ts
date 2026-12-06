@@ -11,7 +11,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { scrubAgentEnv } from "../src/cli";
-import { parseLog } from "@inplan/core";
+import { agentTurnFrom, parseLog } from "@inplan/core";
+import { appendLog } from "@inplan/core/node";
 
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "dist", "cli.js");
 // An "editor" that exits at once: a host that shows the document itself has no window to keep alive.
@@ -34,13 +35,25 @@ afterEach(() => {
 
 const run = (args: string[]) => spawnSync(process.execPath, [CLI, ...args], { env, encoding: "utf8", timeout: 15_000 });
 
-function logTypes(): string[] {
+function logPath(): string {
   const root = join(home, "sidecars");
   const [key] = readdirSync(root);
-  return parseLog(readFileSync(join(root, key!, "log.jsonl"), "utf8")).map((e) => e.type);
+  return join(root, key!, "log.jsonl");
 }
+const logEntries = () => parseLog(readFileSync(logPath(), "utf8"));
+const logTypes = (): string[] => logEntries().map((e) => e.type);
 
 describe("inplan --handoff", () => {
+  it("wait --handoff answers the human's turn: an editor opened afterwards is not locked", () => {
+    const doc = join(home, "turn.plan.md");
+    writeFileSync(doc, "# Plan\n\nBody.\n\n<!--inplan\n[]\n-->\n");
+    expect(run(["wait", doc, "--handoff"]).status).toBe(0);
+    appendLog(logPath(), { actor: "user", type: "turn_ended", payload: { bytes: 30 } }); // the human's Finish turn
+    expect(agentTurnFrom(logEntries())).toBe(true); // an editor opened now opens locked
+    expect(run(["wait", doc, "--handoff"]).status).toBe(0); // the agent's turn ends here
+    expect(agentTurnFrom(logEntries())).toBe(false);
+  });
+
   it("open --handoff creates the document, logs the turn marker and exits", () => {
     const doc = join(home, "new.plan.md");
     const r = run(["open", doc, "--handoff", "--model", "Opus 4.8"]);

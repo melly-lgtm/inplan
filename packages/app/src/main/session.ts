@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { appendLog, CONTROL_LOG_VERSION, draftPendingFrom, FsControlChannel, FsDocumentStore, type LogEntry, LogEventType, readGlobalSettings, readLog, writeGlobalSettings } from "@inplan/core/node";
+import { agentTurnFrom, appendLog, CONTROL_LOG_VERSION, draftPendingFrom, FsControlChannel, FsDocumentStore, type LogEntry, LogEventType, readGlobalSettings, readLog, writeGlobalSettings } from "@inplan/core/node";
 import type { Settings } from "@inplan/renderer";
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -71,9 +71,15 @@ export class Session {
     return draftPendingFrom(readLog(this.paths.logPath));
   }
 
-  async load(): Promise<{ path: string; content: string; draftPending?: { model: string } }> {
-    const pendingDraft = this.draftPending();
-    const withDraft = <T extends { path: string; content: string }>(p: T): T & { draftPending?: { model: string } } => (pendingDraft ? { ...p, draftPending: pendingDraft } : p);
+  async load(): Promise<{ path: string; content: string; draftPending?: { model: string }; agentTurn?: boolean }> {
+    const entries = readLog(this.paths.logPath);
+    const pendingDraft = draftPendingFrom(entries);
+    const agentTurn = agentTurnFrom(entries);
+    const withDraft = <T extends { path: string; content: string }>(p: T): T & { draftPending?: { model: string }; agentTurn?: boolean } => ({
+      ...p,
+      ...(pendingDraft ? { draftPending: pendingDraft } : {}),
+      ...(agentTurn ? { agentTurn } : {}),
+    });
     const content = readFileSync(this.paths.file, "utf8");
     if (!existsSync(this.paths.canonicalPath)) {
       writeFileSync(this.paths.canonicalPath, content);

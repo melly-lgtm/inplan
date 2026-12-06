@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendLog, LogEventType, parseLog, readLog, readLogSince, serializeLogEntry } from "../src/node";
+import { agentTurnFrom, appendLog, LogEventType, parseLog, readLog, readLogSince, serializeLogEntry } from "../src/node";
 
 let dir: string;
 let logPath: string;
@@ -47,5 +47,40 @@ describe("control log", () => {
   it("serializes and parses round-trip", () => {
     const entry = { seq: 7, ts: "2026-05-29T00:00:00Z", actor: "agent" as const, type: "x", payload: { a: 1 } };
     expect(parseLog(serializeLogEntry(entry))).toEqual([entry]);
+  });
+});
+
+describe("agentTurnFrom", () => {
+  let seq = 0;
+  const e = (actor: "user" | "agent", type: string) => ({ seq: ++seq, ts: "2026-01-01T00:00:00.000Z", actor, type });
+
+  it("is the agent's turn from the human's Finish turn until the agent answers", () => {
+    expect(agentTurnFrom([])).toBe(false);
+    expect(agentTurnFrom([e("agent", LogEventType.AgentRevised), e("user", LogEventType.TurnEnded)])).toBe(true);
+    // Messages, comments and the editor's bookkeeping are not an answer: the agent is mid-turn.
+    expect(
+      agentTurnFrom([
+        e("user", LogEventType.TurnEnded),
+        e("agent", LogEventType.AgentMessage),
+        e("agent", LogEventType.CommentCreated),
+        e("agent", LogEventType.EditorPid),
+        e("user", LogEventType.SettingsChanged),
+      ]),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["the turn marker every wait logs (handoff included)", "agent", LogEventType.AgentRevised],
+    ["a landed edit", "agent", LogEventType.DocumentEdited],
+    ["a parked proposal", "agent", LogEventType.AgentRevisionProposed],
+    ["the human taking back control", "user", LogEventType.HumanReclaimed],
+  ] as const)("ends with %s", (_, actor, type) => {
+    expect(agentTurnFrom([e("user", LogEventType.TurnEnded), e(actor, type)])).toBe(false);
+  });
+
+  it("is not ended by the window closing, nor by the human's own saves; a later Finish turn starts another", () => {
+    expect(agentTurnFrom([e("user", LogEventType.TurnEnded), e("user", LogEventType.SessionClosed)])).toBe(true);
+    expect(agentTurnFrom([e("user", LogEventType.DocumentEdited)])).toBe(false); // Instant mode: no turn to hold
+    expect(agentTurnFrom([e("user", LogEventType.TurnEnded), e("agent", LogEventType.AgentRevised), e("user", LogEventType.TurnEnded)])).toBe(true);
   });
 });
